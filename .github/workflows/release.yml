@@ -1,25 +1,16 @@
-# Builds and publishes the next version as a GitHub release when started by hand
-# (Actions -> release -> Run workflow). The version is bumped from Cargo.toml
-# (patch by default), committed to main, tagged vX.Y.Z, and the release gets
-# WinRust.exe, manifest.txt and manifest.sig signed with the 64-hex private key
-# in the WINRUST_SIGNING_KEY repository secret.
+# Builds and publishes the next version as a GitHub release from deepseek_contribution.
+# Trigger by pushing a tag whose name starts with release- (for example release-next);
+# the tag is only a trigger and does not change the version itself. The version is bumped
+# from Cargo.toml (patch by default; release-minor-* bumps minor, release-major-* bumps
+# major), committed to deepseek_contribution, tagged vX.Y.Z, and the release gets
+# WinRust.exe, manifest.txt and manifest.sig signed with the 64-hex private key in the
+# WINRUST_SIGNING_KEY repository secret. main is never touched.
 name: release
 
 on:
-  workflow_dispatch:
-    inputs:
-      bump:
-        description: Version part to bump
-        type: choice
-        default: patch
-        options:
-          - patch
-          - minor
-          - major
-      notes:
-        description: Release notes (leave empty for GitHub generated notes)
-        required: false
-        type: string
+  push:
+    tags:
+      - 'release-*'
 
 permissions:
   contents: write
@@ -32,15 +23,9 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - name: Require main branch
-        if: github.ref_name != 'main'
-        shell: pwsh
-        run: |
-          throw "Run this workflow from main (selected ref: $env:GITHUB_REF_NAME)"
-
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: deepseek_contribution
           fetch-depth: 0
 
       - uses: Swatinem/rust-cache@v2
@@ -65,13 +50,16 @@ jobs:
         id: version
         shell: pwsh
         env:
-          BUMP: ${{ inputs.bump }}
+          TRIGGER_TAG: ${{ github.ref_name }}
         run: |
+          $bump = 'patch'
+          if ($env:TRIGGER_TAG -match '^release-minor(?:-|$)') { $bump = 'minor' }
+          elseif ($env:TRIGGER_TAG -match '^release-major(?:-|$)') { $bump = 'major' }
           $toml = Get-Content Cargo.toml -Raw
           $m = [regex]::Match($toml, '(?m)^version = "(\d+)\.(\d+)\.(\d+)"')
           if (-not $m.Success) { throw 'Cargo.toml: no x.y.z package version found' }
           $major, $minor, $patch = [int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value
-          switch ($env:BUMP) {
+          switch ($bump) {
             'major' { $major++; $minor = 0; $patch = 0 }
             'minor' { $minor++; $patch = 0 }
             default { $patch++ }
@@ -79,7 +67,7 @@ jobs:
           $version = "v$major.$minor.$patch"
           if (git tag --list $version) { throw "Tag $version already exists" }
           [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`n")
-          Write-Host "Release version: $version"
+          Write-Host "Release version: $version ($bump bump from tag $($env:TRIGGER_TAG))"
 
       - name: Bump Cargo.toml version
         shell: pwsh
@@ -168,7 +156,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git tag $env:VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git push origin HEAD:main "refs/tags/$env:VERSION"
+          git push origin HEAD:deepseek_contribution "refs/tags/$env:VERSION"
           if ($LASTEXITCODE) { throw 'git push failed (Actions needs Read and write permissions: Settings > Actions > General > Workflow permissions)' }
 
       - name: Publish GitHub release
@@ -176,7 +164,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-          NOTES: ${{ inputs.notes }}
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'winrust-release'
           $assets = @(
@@ -184,13 +171,5 @@ jobs:
             (Join-Path $dir 'manifest.txt'),
             (Join-Path $dir 'manifest.sig')
           )
-          $p = @('release', 'create', $env:VERSION) + $assets + @('--repo', $env:GITHUB_REPOSITORY, '--title', "WinRust:RE $($env:VERSION)")
-          if ([string]::IsNullOrWhiteSpace($env:NOTES)) {
-            $p += '--generate-notes'
-          } else {
-            $notes = Join-Path $env:RUNNER_TEMP 'winrust-release-notes.md'
-            [IO.File]::WriteAllText($notes, $env:NOTES, (New-Object Text.UTF8Encoding $false))
-            $p += @('--notes-file', $notes)
-          }
-          & gh @p
+          & gh release create $env:VERSION @assets --repo $env:GITHUB_REPOSITORY --title "WinRust:RE $($env:VERSION)" --generate-notes
           if ($LASTEXITCODE) { throw 'gh release create failed' }
