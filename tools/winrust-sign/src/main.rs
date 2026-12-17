@@ -1,6 +1,7 @@
 //! Signs WinRust release manifests for the auto-updater (src/update).
 //!   winrust-sign keygen <public key out>   new key pair; the private key goes to %USERPROFILE%\.winrust\update-signing.key
 //!   winrust-sign sign <file> <signature out>
+//!   winrust-sign pubkey                     print the signing key's public key (hex)
 //! The private key never goes into the repository. Lose it and installed copies can no longer be updated automatically
 //! (they would need a new installer with a new public key): keep a backup somewhere offline.
 use ed25519_dalek::{Signer, SigningKey};
@@ -46,6 +47,7 @@ fn main() {
             let data = fs::read(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
             fs::write(out, hex(&load().sign(&data).to_bytes()) + "\n").unwrap_or_else(|e| fail(&e.to_string()));
         }
-        _ => fail("usage: winrust-sign keygen <public key out> | sign <file> <signature out>"),
+        ["pubkey"] => println!("{}", hex(load().verifying_key().as_bytes())),
+        _ => fail("usage: winrust-sign keygen <public key out> | sign <file> <signature out> | pubkey"),
     }
 }

@@ -1,0 +1,196 @@
+# Builds and publishes the next version as a GitHub release when started by hand
+# (Actions -> release -> Run workflow). The version is bumped from Cargo.toml
+# (patch by default), committed to main, tagged vX.Y.Z, and the release gets
+# WinRust.exe, manifest.txt and manifest.sig signed with the 64-hex private key
+# in the WINRUST_SIGNING_KEY repository secret.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version part to bump
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      notes:
+        description: Release notes (leave empty for GitHub generated notes)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Require main branch
+        if: github.ref_name != 'main'
+        shell: pwsh
+        run: |
+          throw "Run this workflow from main (selected ref: $env:GITHUB_REF_NAME)"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            plugins/rust-search
+
+      - name: Check signing key secret
+        shell: pwsh
+        env:
+          SIGNING_KEY: ${{ secrets.WINRUST_SIGNING_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_KEY)) {
+            throw 'Repository secret WINRUST_SIGNING_KEY is not set. Add the 64-hex private key (Settings > Secrets and variables > Actions).'
+          }
+          if ($env:SIGNING_KEY.Trim() -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Repository secret WINRUST_SIGNING_KEY must be the 64 hex characters of the signing key.'
+          }
+
+      - name: Compute next version
+        id: version
+        shell: pwsh
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          $m = [regex]::Match($toml, '(?m)^version = "(\d+)\.(\d+)\.(\d+)"')
+          if (-not $m.Success) { throw 'Cargo.toml: no x.y.z package version found' }
+          $major, $minor, $patch = [int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value
+          switch ($env:BUMP) {
+            'major' { $major++; $minor = 0; $patch = 0 }
+            'minor' { $minor++; $patch = 0 }
+            default { $patch++ }
+          }
+          $version = "v$major.$minor.$patch"
+          if (git tag --list $version) { throw "Tag $version already exists" }
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version`n")
+          Write-Host "Release version: $version"
+
+      - name: Bump Cargo.toml version
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $version = $env:VERSION.TrimStart('v')
+          $toml = Get-Content Cargo.toml -Raw
+          $new = [regex]::Replace($toml, '(?m)^version = "[^"]*"', "version = `"$version`"", 1)
+          if ($new -eq $toml) { throw 'Cargo.toml version was not changed' }
+          [IO.File]::WriteAllText((Join-Path $PWD 'Cargo.toml'), $new, (New-Object Text.UTF8Encoding $false))
+
+      - name: Build all (plugins, payload, installer)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Test workspace
+        shell: pwsh
+        run: |
+          cargo test --workspace
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Test rust-search
+        shell: pwsh
+        working-directory: plugins/rust-search
+        run: |
+          cargo test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build signing tool
+        shell: pwsh
+        run: |
+          cargo build --release -p winrust-sign
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build release assets and sign manifest
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNING_KEY: ${{ secrets.WINRUST_SIGNING_KEY }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'winrust-release'
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $exe = Join-Path $dir 'WinRust.exe'
+          Copy-Item (Join-Path $PWD 'target\release\plugin-launcher.exe') $exe -Force
+          $sha = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = Join-Path $dir 'manifest.txt'
+          $lines = @('winrust-manifest 1', "version $env:VERSION", "$sha WinRust.exe")
+          [IO.File]::WriteAllText($manifest, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+          $key = Join-Path $env:RUNNER_TEMP 'winrust-update-signing.key'
+          [IO.File]::WriteAllText($key, $env:SIGNING_KEY.Trim(), (New-Object Text.UTF8Encoding $false))
+          try {
+            $env:WINRUST_SIGNING_KEY = $key
+            $signer = Join-Path $PWD 'target\release\winrust-sign.exe'
+            $derived = (& $signer pubkey | Out-String).Trim()
+            if ($LASTEXITCODE) { throw 'winrust-sign pubkey failed' }
+            $expected = (Get-Content (Join-Path $PWD 'update-key.pub') -Raw).Trim()
+            if ($derived -ne $expected) {
+              throw "WINRUST_SIGNING_KEY does not match update-key.pub (derived $derived, expected $expected)"
+            }
+            & $signer sign $manifest (Join-Path $dir 'manifest.sig')
+            if ($LASTEXITCODE) { throw 'winrust-sign sign failed' }
+          } finally {
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Commit version and tag
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $plain = $env:VERSION.TrimStart('v')
+          if (-not (Select-String -Path Cargo.lock -Pattern ([regex]::Escape("version = `"$plain`"")) -Quiet)) {
+            throw "Cargo.lock was not updated to $plain"
+          }
+          git add Cargo.toml Cargo.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git commit -m "Release $env:VERSION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git tag $env:VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git push origin HEAD:main "refs/tags/$env:VERSION"
+          if ($LASTEXITCODE) { throw 'git push failed (Actions needs Read and write permissions: Settings > Actions > General > Workflow permissions)' }
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'winrust-release'
+          $assets = @(
+            (Join-Path $dir 'WinRust.exe'),
+            (Join-Path $dir 'manifest.txt'),
+            (Join-Path $dir 'manifest.sig')
+          )
+          $p = @('release', 'create', $env:VERSION) + $assets + @('--repo', $env:GITHUB_REPOSITORY, '--title', "WinRust:RE $($env:VERSION)")
+          if ([string]::IsNullOrWhiteSpace($env:NOTES)) {
+            $p += '--generate-notes'
+          } else {
+            $notes = Join-Path $env:RUNNER_TEMP 'winrust-release-notes.md'
+            [IO.File]::WriteAllText($notes, $env:NOTES, (New-Object Text.UTF8Encoding $false))
+            $p += @('--notes-file', $notes)
+          }
+          & gh @p
+          if ($LASTEXITCODE) { throw 'gh release create failed' }
