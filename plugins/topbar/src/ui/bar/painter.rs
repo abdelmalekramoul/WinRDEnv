@@ -500,8 +500,9 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
         c.fill(p, 12.0 * pk, Rgba::white(if vert { 0.09 } else { 0.1 } * plate));
     }
     // the icon: 30 px (dock 40) or the size the settings ask for, centred above the indicator strip
-    let size = icon_size(icon, dock);
-    let pad_b = if vert { 0.0 } else if dock { 6.0 } else { 4.0 };
+    // never larger than the button; with a free size the icon is exactly in the middle of the button
+    let size = icon_size(icon, dock).min(r.w).min(r.h).max(1.0);
+    let pad_b = if vert || style::custom_buttons() { 0.0 } else if dock { 6.0 } else { 4.0 };
     let (cx, cy) = (r.cx(), r.y + (r.h - pad_b) / 2.0);
     let (ty, zoom, drop) = (m.val(it.key, LIFT, now), m.val(it.key, ZOOM, now), m.val(it.key, DROP, now));
     let zoom = if zoom == 0.0 { 1.0 } else { zoom };

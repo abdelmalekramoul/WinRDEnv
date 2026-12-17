@@ -125,6 +125,10 @@ const SHOW_ALL: i32 = 640;
 const APPS_ON: i32 = 650; // + 0 all bars, 1 where the window is
 const OTHER_BARS: i32 = 660; // + 0 like Windows 11, 1 the same as the main bar
 const APP_ICON: i32 = 680; // + the place in `style::APP_ICON_SIZES`
+const FREE_THICK: i32 = 1200; // + 0 smaller, 1 the value (Auto), 2 larger: the bar's thickness
+const FREE_BTN: i32 = 1203; // the same for the buttons' side
+const FREE_GAP: i32 = 1206; // the same for the space between buttons
+const FREE_ICON: i32 = 1209; // the same for the icons
 const AUTOHIDE: i32 = 690; // + the place in `style::AutoHide::ALL`
 const ISLAND: i32 = 693; // the Dynamic Island
 const ISLAND_FOLD: i32 = 694; // its "fold to a thin line"
@@ -363,6 +367,20 @@ enum R {
     Sw { id: i32, label: &'static str, sub: &'static str, kbd: &'static [&'static str], on: bool },
     Seg { base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize },
     Link(i32, Row),
+}
+
+/// A free size: a minus, the value (Auto when `None`) and a plus, in the ids `base`, `base + 1` (inert) and `base + 2`.
+fn stepper(base: i32, label: &'static str, v: Option<u8>) -> R {
+    thread_local! { static SHOWN: std::cell::RefCell<std::collections::HashMap<Option<u8>, &'static str>> = Default::default(); }
+    // at most one string per value (about 150): the rows need `'static` text
+    let shown = SHOWN.with_borrow_mut(|m| *m.entry(v).or_insert_with(|| Box::leak(v.map_or_else(|| "Auto".to_string(), |v| format!("{v} px")).into_boxed_str())));
+    R::Seg { base, label, opts: vec!["−", shown, "+"], cur: 1 }
+}
+
+/// One step of a free size `v` (Auto: `from`) to `lo..=hi`; stepping below `lo` goes back to Auto (`None`). Gaps go to 0.
+fn step(v: Option<u8>, from: u8, up: bool, lo: u8, hi: u8) -> Option<u8> {
+    let v = v.unwrap_or(from);
+    if up { Some((v + 1).min(hi)) } else if v <= lo { None } else { Some(v - 1) }
 }
 
 /// A switch without a shortcut.
@@ -1046,6 +1064,13 @@ impl SettingsPanel {
                 opts: vec![t!("Авто", "Auto", ja: "自動", pt: "Auto", zh: "自动"), "16 px", "20 px", "24 px", "28 px", "32 px"],
                 cur: style::APP_ICON_SIZES.iter().position(|&s| s == style::app_icon()).unwrap_or(0),
             },
+            // free sizes: − / value / + (the value is Auto until a size is chosen); the limits keep a button inside the bar and an icon
+            // inside its button
+            ] }, Grp { title: "", rows: vec![
+                stepper(FREE_THICK, t!("Толщина панели", "Bar thickness", ja: "バーの太さ", pt: "Espessura da barra", zh: "任务栏厚度"), style::bar_thick().map(|v| v as u8)),
+                stepper(FREE_BTN, t!("Размер кнопок", "Button size", ja: "ボタンのサイズ", pt: "Tamanho dos botões", zh: "按钮大小"), style::btn_size().map(|v| v as u8)),
+                stepper(FREE_GAP, t!("Расстояние между кнопками", "Space between buttons", ja: "ボタンの間隔", pt: "Espaço entre botões", zh: "按钮间距"), style::btn_gap().map(|v| v as u8)),
+                stepper(FREE_ICON, t!("Размер значков", "Icon size", ja: "アイコンのサイズ", pt: "Tamanho dos ícones", zh: "图标大小"), Some(style::app_icon()).filter(|v| *v != 0)),
             // the length of the bar: here too, beside the icons' size, for the same reason
             sw(
                 if dock || side != Side::Bottom { 0 } else { FIT },
@@ -1565,6 +1590,26 @@ impl Content for SettingsPanel {
             }
             i if (APP_ICON..APP_ICON + style::APP_ICON_SIZES.len() as i32).contains(&i) => {
                 style::set_app_icon(style::APP_ICON_SIZES[(i - APP_ICON) as usize]);
+                self.relook(cx);
+            }
+            i if (FREE_THICK..FREE_ICON + 3).contains(&i) && (i - FREE_THICK) % 3 != 1 => {
+                let up = (i - FREE_THICK) % 3 == 2;
+                match (i - FREE_THICK) / 3 {
+                    0 => style::set_bar_thick(step(style::bar_thick().map(|v| v as u8), 54, up, style::THICK_MIN, style::THICK_MAX).unwrap_or(0)),
+                    1 => style::set_btn_size(step(style::btn_size().map(|v| v as u8), 42, up, style::BTN_MIN, style::BTN_MAX).unwrap_or(0)),
+                    2 => {
+                        // down from 0 is Auto again; 0 itself is a gap (buttons side by side)
+                        let now = style::btn_gap().map(|v| v as u8);
+                        style::set_btn_gap(match (now, up) {
+                            (Some(0), false) => None,
+                            (None, false) => None,
+                            (None, true) => Some(0),
+                            (Some(g), true) => Some((g + 1).min(style::GAP_MAX)),
+                            (Some(g), false) => Some(g - 1),
+                        });
+                    }
+                    _ => style::set_app_icon(step(Some(style::app_icon()).filter(|v| *v != 0), 30, up, style::ICON_MIN, style::ICON_MAX).unwrap_or(0)),
+                }
                 self.relook(cx);
             }
             i if (AUTOHIDE..AUTOHIDE + 3).contains(&i) => {

@@ -371,20 +371,83 @@ static APP_ICON: Choice = Choice::new("app-icon.txt");
 /// The sizes the "App icons" row offers, in dips. 0 is Auto: the design's own size (30, the dock's 40).
 pub const APP_ICON_SIZES: [u8; 6] = [0, 16, 20, 24, 28, 32];
 
-/// Where app-icon.txt's text stands in `APP_ICON_SIZES`: a size of the row, else Auto (no file yet, a hand edit).
+/// The free size of the app icons, in dips: any whole number of `ICON_MIN..=ICON_MAX`; anything else is Auto (0).
 fn app_icon_index(s: &str) -> usize {
-    s.trim().parse::<u8>().ok().and_then(|v| APP_ICON_SIZES.iter().position(|&z| z == v)).unwrap_or(0)
+    s.trim().parse::<u8>().ok().filter(|v| (ICON_MIN..=ICON_MAX).contains(v)).map_or(0, usize::from)
 }
+
+pub const ICON_MIN: u8 = 8;
+pub const ICON_MAX: u8 = 128;
 
 /// The size of the app icons on the bar, in dips (%ProgramData%\WinRust\app-icon.txt); 0 is Auto.
 pub fn app_icon() -> u8 {
-    APP_ICON_SIZES[APP_ICON.get(app_icon_index)]
+    APP_ICON.get(app_icon_index) as u8
 }
 
-/// A size that the row does not offer is Auto.
+/// Any size of `ICON_MIN..=ICON_MAX`; 0 (or anything outside it) is Auto.
 pub fn set_app_icon(px: u8) {
-    let i = APP_ICON_SIZES.iter().position(|&z| z == px).unwrap_or(0);
-    APP_ICON.set(i, &APP_ICON_SIZES[i].to_string());
+    let px = if (ICON_MIN..=ICON_MAX).contains(&px) { px } else { 0 };
+    APP_ICON.set(usize::from(px), &px.to_string());
+}
+
+// -- free sizes of the bar and its app buttons (each file holds one whole number; 0 = the design's own) --------------------
+
+static BAR_THICK: Choice = Choice::new("bar-thick.txt");
+static BTN_SIZE: Choice = Choice::new("btn-size.txt");
+static BTN_GAP: Choice = Choice::new("btn-gap.txt"); // stored as gap + 1, so that 0 stays "the design's own"
+
+pub const THICK_MIN: u8 = 24;
+pub const THICK_MAX: u8 = 160;
+pub const BTN_MIN: u8 = 12;
+pub const BTN_MAX: u8 = 160;
+pub const GAP_MAX: u8 = 64;
+
+fn num_in(s: &str, lo: u8, hi: u8) -> usize {
+    s.trim().parse::<u8>().ok().filter(|v| (lo..=hi).contains(v)).map_or(0, usize::from)
+}
+
+/// The bar's thickness (height of a bottom bar, width of a side bar) in dips; None: the Size row's own.
+pub fn bar_thick() -> Option<f32> {
+    match BAR_THICK.get(|s| num_in(s, THICK_MIN, THICK_MAX)) { 0 => None, v => Some(v as f32) }
+}
+pub fn set_bar_thick(px: u8) {
+    let px = if (THICK_MIN..=THICK_MAX).contains(&px) { px } else { 0 };
+    BAR_THICK.set(usize::from(px), &px.to_string());
+}
+
+/// The app buttons' side in dips (they are square, and never larger than the bar); None: the design's own.
+pub fn btn_size() -> Option<f32> {
+    match BTN_SIZE.get(|s| num_in(s, BTN_MIN, BTN_MAX)) { 0 => None, v => Some(v as f32) }
+}
+pub fn set_btn_size(px: u8) {
+    let px = if (BTN_MIN..=BTN_MAX).contains(&px) { px } else { 0 };
+    BTN_SIZE.set(usize::from(px), &px.to_string());
+}
+
+/// The space between the bar's buttons in dips, 0 (side by side) to `GAP_MAX`; None: the design's own.
+pub fn btn_gap() -> Option<f32> {
+    match BTN_GAP.get(|s| s.trim().parse::<u8>().ok().filter(|v| *v <= GAP_MAX + 1).map_or(0, usize::from)) {
+        0 => None,
+        v => Some((v - 1) as f32),
+    }
+}
+pub fn set_btn_gap(px: Option<u8>) {
+    let v = px.map_or(0, |g| g.min(GAP_MAX) + 1);
+    BTN_GAP.set(usize::from(v), &v.to_string());
+}
+
+/// Any of the free sizes is in use: the icons are then centred in their buttons.
+pub fn custom_buttons() -> bool {
+    btn_size().is_some() || app_icon() != 0
+}
+
+/// The sizes after the limits: the bar `thick`, the button side and the icon, in dips. A button is never larger than the bar and
+/// an icon never larger than its button. `thick`, `btn` and `icon` are the design's own where nothing is chosen.
+pub fn clamp_sizes(thick: f32, btn: f32, icon: f32) -> (f32, f32, f32) {
+    let thick = bar_thick().unwrap_or(thick);
+    let btn = btn_size().unwrap_or(btn).min(thick).max(1.0);
+    let icon = icon.min(btn).max(1.0);
+    (thick, btn, icon)
 }
 
 pub fn accent() -> Accent {
@@ -1165,6 +1228,9 @@ pub fn reset_all() {
     set_side(Side::Bottom);
     set_bar_size(1);
     set_app_icon(0);
+    set_bar_thick(0);
+    set_btn_size(0);
+    set_btn_gap(None);
     set_autohide(AutoHide::Off);
     set_align_left(false);
     set_start_left(false);
@@ -1343,7 +1409,7 @@ mod tests {
 
     #[test]
     fn the_app_icon_size_is_one_of_the_row_or_auto() {
-        assert_eq!(["", "24\r\n", "32", "23", "junk", "0"].map(app_icon_index), [0, 3, 5, 0, 0, 0]);
+        assert_eq!(["", "24\r\n", "32", "23", "junk", "0", "7", "129"].map(app_icon_index), [0, 24, 32, 23, 0, 0, 0, 0]);
     }
 
     #[test]

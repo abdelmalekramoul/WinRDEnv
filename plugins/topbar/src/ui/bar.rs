@@ -76,6 +76,7 @@ pub fn shape(style: Style, side: Side, size: u8) -> Shape {
         Style::Floating => ([46.0, 54.0, 62.0][s], 8.0, 16.0),
         Style::Dock => ([56.0, 64.0, 72.0][s], 10.0, 22.0),
     };
+    let thick = style::bar_thick().unwrap_or(thick); // the free size of the bar (settings: "Bar thickness")
     Shape { thick, inset, radius, dock: style == Style::Dock, vert: side != Side::Bottom, left: side == Side::Left }
 }
 
@@ -448,12 +449,14 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         mid.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
     }
     mid.push(if vert { Cell::sep(24.0, 4.0, 4.0, 0.22, 0.25) } else { Cell::sep(22.0, 6.0, 6.0, 0.12, 0.0) });
+    // a free button size: square, never larger than the bar (the icon is centred in it); else the design's own
+    let free = style::btn_size().map(|b| b.min(sh.thick));
     for i in 0..v.apps.len() {
         let key = i as i32 + 1;
-        mid.push(if vert {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { 44.0 } else { 38.0 }), if dock { app_w } else { bw })
-        } else {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w), if dock { 56.0 } else { 42.0 })
+        mid.push(match (free, vert) {
+            (Some(b), _) => Cell::btn(Kind::App, key, i, app_main.unwrap_or(b), b),
+            (None, true) => Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { 44.0 } else { 38.0 }), if dock { app_w } else { bw }),
+            (None, false) => Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w), if dock { 56.0 } else { 42.0 }),
         });
     }
 
@@ -544,7 +547,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
 pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32>, clock_extra: f32) -> Layout {
     let sh = Shape { thick, ..*sh };
     let (vert, dock) = (sh.vert, sh.dock);
-    let (gap_mid, gap_right) = (if vert { 2.0 } else { 4.0 }, if dock { 0.0 } else { 2.0 });
+    let (gap_mid, gap_right) = (style::btn_gap().unwrap_or(if vert { 2.0 } else { 4.0 }), if dock { 0.0 } else { 2.0 });
     let gap_left = if vert { 2.0 } else { 0.0 };
     let mut gs = groups(g, v, &sh, None, clock_extra);
     let (mut l1, mut l2, mut l3) = (group_len(&gs[0], gap_left), group_len(&gs[1], gap_mid), group_len(&gs[2], gap_right));
