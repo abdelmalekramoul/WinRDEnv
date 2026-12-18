@@ -14,6 +14,14 @@ on:
         description: 'Release notes (empty = generated from the commits)'
         type: string
         default: ''
+  workflow_call:
+    inputs:
+      bump:
+        type: string
+        default: patch
+      notes:
+        type: string
+        default: ''
 
 permissions:
   contents: write
