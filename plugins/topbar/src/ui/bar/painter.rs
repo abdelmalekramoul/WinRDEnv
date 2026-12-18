@@ -91,7 +91,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
                     }
                 }
                 Kind::ShowDesk => shd(c, it, bar, v, m, now, look, pal, vert),
-                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon),
+                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon, v.icon_pct),
                 _ => button(c, it, lay, v, live, m, pal, dock, vert),
             }
         }
@@ -114,7 +114,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
             c.fill(r, 12.0, pal.bg.alpha(0.96 * lift));
             c.fill(r, 12.0, Rgba::white(0.1 * lift));
             c.ring(r, 12.0, 1.0, pal.line.fade(lift));
-            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon);
+            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon, v.icon_pct);
         });
     }
 }
@@ -475,7 +475,7 @@ pub(super) fn icon_size(choice: u8, dock: bool) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, icon: u8) {
+fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, icon: u8, icon_pct: Option<u16>) {
     let r = it.rect;
     let bg = m.val(it.key, BG, now);
     if bg > 0.0 {
@@ -499,9 +499,13 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
         let p = base.scale(pk);
         c.fill(p, 12.0 * pk, Rgba::white(if vert { 0.09 } else { 0.1 } * plate));
     }
-    // the icon: 30 px (dock 40) or the size the settings ask for, centred above the indicator strip
-    let size = icon_size(icon, dock);
-    let pad_b = if vert { 0.0 } else if dock { 6.0 } else { 4.0 };
+    // the icon: a percentage of the button ("Icon size"), exactly in its middle; else 30 px (dock 40) or the size the "App icons"
+    // row asks for, centred above the indicator strip. Never bigger than the button.
+    let fit = r.w.min(r.h);
+    let (size, pad_b) = match icon_pct {
+        Some(p) => (icon_side(fit, p), 0.0),
+        None => (icon_size(icon, dock).min(fit * 0.9), if vert { 0.0 } else if dock { 6.0 } else { 4.0 }),
+    };
     let (cx, cy) = (r.cx(), r.y + (r.h - pad_b) / 2.0);
     let (ty, zoom, drop) = (m.val(it.key, LIFT, now), m.val(it.key, ZOOM, now), m.val(it.key, DROP, now));
     let zoom = if zoom == 0.0 { 1.0 } else { zoom };

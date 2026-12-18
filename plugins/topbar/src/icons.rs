@@ -23,7 +23,8 @@ pub(crate) unsafe fn lnk_icon(lnk: &[u16], target: &str, px: i32) -> HICON {
 /// Size the bar's app icons are loaded at: the design draws them up to 40 dip, and 1.24 times that when they lift on hover.
 /// A size chosen in the "App icons" row is loaded as it is drawn at rest, so the shell hands out its picture for that size.
 pub(crate) fn bar_icon_px() -> i32 {
-    icon_load_px(i18n::style::app_icon(), SCALE.get())
+    // an "Icon size" percentage is drawn from the picture of the design's own size (Auto), so it is not stretched by much
+    icon_load_px(if i18n::style::ICON_PCT.get().is_some() { 0 } else { i18n::style::app_icon() }, SCALE.get())
 }
 
 /// `bar_icon_px` for the row's `choice` (dips, 0: Auto) on a screen at `scale`.

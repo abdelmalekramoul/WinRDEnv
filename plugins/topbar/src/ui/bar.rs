@@ -79,6 +79,62 @@ pub fn shape(style: Style, side: Side, size: u8) -> Shape {
     Shape { thick, inset, radius, dock: style == Style::Dock, vert: side != Side::Bottom, left: side == Side::Left }
 }
 
+/// The thinnest the bar goes: the clock, the tray and the load capsule need this much.
+pub const MIN_THICK: f32 = 36.0;
+
+/// The shape for the "Taskbar size" slider: the bar is `pct` percent of the normal bar's thickness (54 dips, the dock's 64),
+/// never thinner than `MIN_THICK`.
+#[must_use]
+pub fn shape_pct(style: Style, side: Side, pct: u16) -> Shape {
+    let base = shape(style, side, 1);
+    Shape { thick: (base.thick * f32::from(pct) / 100.0).round().max(MIN_THICK), ..base }
+}
+
+/// The bar's shape: the slider's percentage once it has been used, else the size class (Small, Normal, Large).
+#[must_use]
+pub fn shape_for(style: Style, side: Side, size: u8, pct: Option<u16>) -> Shape {
+    match pct {
+        Some(p) => shape_pct(style, side, p),
+        None => shape(style, side, size),
+    }
+}
+
+/// The size class (0 small, 1 normal, 2 large) that a bar of `pct` percent is nearest to: what the load capsule's measures
+/// (`mon_dim`) follow.
+#[must_use]
+pub fn size_for_pct(style: Style, side: Side, pct: u16) -> u8 {
+    let ratio = shape_pct(style, side, pct).thick / shape(style, side, 1).thick;
+    if ratio < 0.92 {
+        0
+    } else if ratio < 1.08 {
+        1
+    } else {
+        2
+    }
+}
+
+/// The side of an app button, in dips, for `pct` percent of a bar `thick` thick: never over the bar, never under a few dips
+/// that can still be seen and clicked.
+#[must_use]
+pub fn button_side(thick: f32, pct: u16) -> f32 {
+    (thick * f32::from(pct.min(100)) / 100.0).clamp(MIN_BUTTON.min(thick), thick)
+}
+
+/// The room between two app buttons of length `len`, in dips, for `pct` percent of it (0: side by side).
+#[must_use]
+pub fn button_gap(len: f32, pct: u16) -> f32 {
+    (len * f32::from(pct.min(100)) / 100.0).round()
+}
+
+/// The side of an app icon, in dips, for `pct` percent of a button's smaller side `fit`: never over the button.
+#[must_use]
+pub fn icon_side(fit: f32, pct: u16) -> f32 {
+    (fit * f32::from(pct.min(100)) / 100.0).max(1.0)
+}
+
+/// An app button is not drawn smaller than this, so that it can still be seen and clicked.
+const MIN_BUTTON: f32 = 4.0;
+
 impl Shape {
     /// Thickness plus the gap to the screen edge: the mockup's `barOuter`, popups stand 12 px beyond it.
     #[must_use]
@@ -241,6 +297,15 @@ pub struct View {
     pub buttons: [bool; 6],
     /// The size of the app icons, in dips (the "App icons" row); 0: the design's own, 30 and the dock's 40.
     pub icon: u8,
+    /// The "Taskbar size" slider: the bar's thickness as a percentage of the normal bar's; `None`: `size`'s Small, Normal, Large.
+    pub bar_pct: Option<u16>,
+    /// The "Button size" slider: an app button's side as a percentage of the bar's thickness; `None`: the design's own.
+    pub button_pct: Option<u16>,
+    /// The "Icon size" slider: an app icon's side as a percentage of its button; `None`: `icon`.
+    pub icon_pct: Option<u16>,
+    /// The "Space between buttons" slider: the room between app buttons as a percentage of a button's length; `None`: the
+    /// design's own.
+    pub gap_pct: Option<u16>,
     /// The monitor the bar stands on, in DIPs.
     pub screen: (f32, f32),
     /// The whole bar (the main one, or an other bar set to be "the same"): with the settings gear, the tray, the language, quick
@@ -406,6 +471,27 @@ impl Cell {
     }
 }
 
+/// The room the centre group puts between its cells (the app buttons' own: see `groups`).
+const fn mid_gap(vert: bool) -> f32 {
+    if vert { 2.0 } else { 4.0 }
+}
+
+/// A bar thinner than the design's own (the "Taskbar size" slider goes down to `MIN_THICK`): what is taller than the bar less
+/// 2 px each side is brought down to that, the square buttons in both ways, so nothing leaves the bar. The Show desktop strip
+/// is the bar's whole thickness by design and stays. A bar of the design's own thickness or more is left as it is.
+fn fit_cells(gs: &mut [Vec<Cell>; 3], thick: f32, dock: bool) {
+    if thick >= if dock { 56.0 } else { 46.0 } {
+        return;
+    }
+    let room = thick - 4.0;
+    for c in gs.iter_mut().flatten().filter(|c| c.kind != Some(Kind::ShowDesk) && c.cross > room) {
+        if c.kind.is_some() && (c.main - c.cross).abs() < 0.5 {
+            c.main *= room / c.cross;
+        }
+        c.cross = room;
+    }
+}
+
 fn group_len(g: &[Cell], gap: f32) -> f32 {
     g.iter().map(Cell::len).sum::<f32>() + gap * g.len().saturating_sub(1) as f32
 }
@@ -448,13 +534,22 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         mid.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
     }
     mid.push(if vert { Cell::sep(24.0, 4.0, 4.0, 0.22, 0.25) } else { Cell::sep(22.0, 6.0, 6.0, 0.12, 0.0) });
-    for i in 0..v.apps.len() {
+    // the "Button size" slider: a square of its percentage of the bar's thickness, never bigger than the bar
+    let side = v.button_pct.map(|p| button_side(sh.thick, p));
+    let n_apps = v.apps.len();
+    for i in 0..n_apps {
         let key = i as i32 + 1;
-        mid.push(if vert {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { 44.0 } else { 38.0 }), if dock { app_w } else { bw })
-        } else {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w), if dock { 56.0 } else { 42.0 })
-        });
+        let mut cell = match side {
+            Some(s) => Cell::btn(Kind::App, key, i, app_main.map_or(s, |m| m.min(s)), s),
+            None if vert => Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { 44.0 } else { 38.0 }), if dock { app_w } else { bw }),
+            None => Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w), if dock { 56.0 } else { 42.0 }),
+        };
+        // the "Space between buttons" slider: the group puts `mid_gap` between cells, so a button asks for the difference (a
+        // negative margin when they are to be closer, 0 % being side by side); the last has nothing after it
+        if let Some(p) = v.gap_pct.filter(|_| i + 1 < n_apps) {
+            cell.ma = button_gap(cell.main, p) - mid_gap(vert);
+        }
+        mid.push(cell);
     }
 
     let lang_w = g.measure(&v.lang, if vert { FONT_LANG_V } else { FONT_LANG });
@@ -544,9 +639,10 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
 pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32>, clock_extra: f32) -> Layout {
     let sh = Shape { thick, ..*sh };
     let (vert, dock) = (sh.vert, sh.dock);
-    let (gap_mid, gap_right) = (if vert { 2.0 } else { 4.0 }, if dock { 0.0 } else { 2.0 });
+    let (gap_mid, gap_right) = (mid_gap(vert), if dock { 0.0 } else { 2.0 });
     let gap_left = if vert { 2.0 } else { 0.0 };
     let mut gs = groups(g, v, &sh, None, clock_extra);
+    fit_cells(&mut gs, thick, dock);
     let (mut l1, mut l2, mut l3) = (group_len(&gs[0], gap_left), group_len(&gs[1], gap_mid), group_len(&gs[2], gap_right));
     // too long for the bar: the app buttons give way, first by shrinking, then (nothing to scroll to yet: ponytail, an overflow
     // menu would be the way) the last ones are left off, so that nothing overlaps the right group or leaves the screen. The dock
@@ -562,7 +658,8 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
         let head = mid_head(v, dock);
         let cur = gs[1][head].main;
         let shrink = ((l2 - room) / n as f32).ceil();
-        gs = groups(g, v, &sh, Some((cur - shrink).max(20.0)), clock_extra);
+        gs = groups(g, v, &sh, Some((cur - shrink).max(20.0).min(cur)), clock_extra); // never longer than it was: a small button stays
+        fit_cells(&mut gs, thick, dock);
         (l1, l2, l3) = (group_len(&gs[0], gap_left), group_len(&gs[1], gap_mid), group_len(&gs[2], gap_right));
         while l2 > room && gs[1].len() > head {
             gs[1].pop();
@@ -941,7 +1038,7 @@ impl Bar {
         let now = live.now;
         let s = self.scale;
         self.motion.mode = Some(style::anim());
-        let sh = shape(v.style, v.side, v.size);
+        let sh = shape_for(v.style, v.side, v.size, v.bar_pct);
 
         // the bar itself: thickness, gap, corner and edge follow the theme; a new look of the dock starts the entry again
         let first = self.seen.is_none();

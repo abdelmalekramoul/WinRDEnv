@@ -10,6 +10,10 @@ fn view(apps: usize) -> View {
         start_left: false,
         buttons: [true; 6],
         icon: 0,
+        bar_pct: None,
+        button_pct: None,
+        icon_pct: None,
+        gap_pct: None,
         screen: (1440.0, 900.0),
         full: true,
         op: 0.85,
@@ -666,4 +670,69 @@ fn a_chosen_app_icon_size_is_drawn_and_loaded_at_that_size() {
         assert_eq!([painter::icon_size(px, false), painter::icon_size(px, true)], [f32::from(px); 2], "{px}");
     }
     assert_eq!([crate::icon_load_px(16, 1.0), crate::icon_load_px(20, 1.25), crate::icon_load_px(32, 1.5)], [16, 25, 48]);
+}
+
+/// The app buttons of `lay`, left to right (the keys 1.. are the apps).
+fn app_rects(lay: &Layout, n: usize) -> Vec<Rect> {
+    (1..=n as i32).map(|k| lay.rect_of(k).expect("an app button")).collect()
+}
+
+#[test]
+fn the_size_sliders_set_buttons_icons_and_space_by_percentage_and_nothing_overlaps() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).expect("direct2d");
+    for style in [Style::Classic, Style::Floating, Style::Dock] {
+        for side in [Side::Bottom, Side::Left] {
+            for bar in [70, 100, 250] {
+                let sh = shape_pct(style, side, bar);
+                assert!(sh.thick >= MIN_THICK, "{style:?} {side:?} {bar} %: the bar is {}", sh.thick);
+                for button in [1, 40, 100] {
+                    for gap in [0, 25, 100] {
+                        let v = View { style, side, bar_pct: Some(bar), button_pct: Some(button), gap_pct: Some(gap), icon_pct: Some(50), ..view(6) };
+                        let lay = layout(&mut g, &v, &sh, sh.thick, Some(4000.0), 0.0); // long enough that no button has to give way
+                        let apps = app_rects(&lay, 6);
+                        let want = button_side(sh.thick, button);
+                        let tag = format!("{style:?} {side:?} bar {bar} % button {button} % gap {gap} %");
+                        for r in &apps {
+                            assert!((r.w - want).abs() < 0.01 && (r.h - want).abs() < 0.01, "{tag}: a {}x{} button, {want} wanted", r.w, r.h);
+                            assert!(r.h <= sh.thick + 0.01, "{tag}: a button taller than the bar");
+                        }
+                        for pair in apps.windows(2) {
+                            // the room between two buttons along the bar: the percentage of a button's length, 0 = side by side
+                            let space = if sh.vert { pair[1].y - (pair[0].y + pair[0].h) } else { pair[1].x - (pair[0].x + pair[0].w) };
+                            assert!((space - button_gap(want, gap)).abs() < 0.01, "{tag}: {space} between buttons");
+                            assert!(space >= 0.0, "{tag}: the buttons overlap");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_thin_bar_keeps_every_button_inside_it() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).expect("direct2d");
+    let sh = shape_pct(Style::Classic, Side::Bottom, 70);
+    let lay = layout(&mut g, &View { bar_pct: Some(70), ..view(4) }, &sh, sh.thick, Some(1440.0), 0.0);
+    for it in lay.items.iter().filter(|it| !matches!(it.kind, Kind::ShowDesk)) {
+        assert!(it.rect.y >= 0.0 && it.rect.y + it.rect.h <= sh.thick + 0.01, "{:?} leaves the bar: {:?} in {}", it.kind, it.rect, sh.thick);
+    }
+    // the sliders' sizes are plain arithmetic: an icon is never bigger than its button, a button never than the bar
+    assert_eq!(icon_side(40.0, 100), 40.0);
+    assert_eq!(icon_side(40.0, 250), 40.0);
+    assert_eq!(button_side(54.0, 100), 54.0);
+    assert_eq!(button_side(54.0, 70), 37.8);
+    assert_eq!(button_side(54.0, 1), 4.0, "a button stays big enough to be seen and clicked");
+    assert_eq!(button_gap(42.0, 0), 0.0);
+    assert_eq!(button_gap(42.0, 50), 21.0);
+    // no slider used: the design's own sizes
+    assert_eq!(shape_for(Style::Classic, Side::Bottom, 1, None), shape(Style::Classic, Side::Bottom, 1));
+    assert_eq!(shape_pct(Style::Classic, Side::Bottom, 100), shape(Style::Classic, Side::Bottom, 1));
+    assert_eq!(shape_pct(Style::Dock, Side::Bottom, 100).thick, 64.0);
 }

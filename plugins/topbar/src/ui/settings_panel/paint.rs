@@ -142,6 +142,7 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             });
         }
         K::Seg { labels, cur, base } => draw_seg(c, f, r, labels, *cur, *base),
+        K::Slider { label, value, auto_at, min, max, base } => draw_slider(c, f, r, label, *value, (*auto_at, *min, *max), *base, d),
         K::Hit => {}
         K::Switch { label, sub, kbd, on, off } => {
             let hot = if *off { 0.0 } else { f.hover(it.id, 140, SPRING) };
@@ -413,6 +414,39 @@ fn draw_row(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, row: &Row, d: &Dc<
         Val::None => {}
         Val::Text(s) => c.text(s, Rect::new(right - 200.0, r.cy() - 7.5, 200.0, 15.0), SMALL, DIM, Align::End),
     }
+}
+
+/// A percentage slider (the size rows of the buttons page): the label with its 1 % steps, the value and the Auto chip above, the
+/// track under them: the fill and a knob that grows under the pointer. In Auto the knob stands where the design's own size is, in
+/// the accent's softer shade. `at` is (where Auto stands, the range's ends).
+#[allow(clippy::too_many_arguments)]
+fn draw_slider(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, label: &str, value: Option<u16>, at: (u16, u16, u16), base: i32, d: &Dc<'_>) {
+    let (auto_at, min, max) = at;
+    let g = slider_geo(r);
+    let auto = value.is_none();
+    c.text(label, g.label, BODY, INK, Align::Start);
+    for (id, rect, glyph) in [(base + 1, g.minus, "\u{2212}"), (base + 2, g.plus, "+")] {
+        let hot = f.hover(id, 140, SPRING);
+        c.fill(rect, 7.0, Rgba::white(0.06 + 0.1 * hot));
+        c.text(glyph, rect, LABEL, INK, Align::Center);
+    }
+    let auto_label = t!("Авто", "Auto", ja: "自動", pt: "Auto", zh: "自动");
+    match value {
+        Some(v) => c.text(&format!("{v}%"), g.value, LABEL, INK, Align::Center),
+        None => c.text(auto_label, g.value, LABEL, DIM, Align::Center),
+    }
+    let hot = f.hover(base + 3, 140, SPRING);
+    c.fill(g.auto, 7.0, if auto { d.accent.fade(0.25) } else { Rgba::white(0.06 + 0.1 * hot) });
+    c.text(auto_label, g.auto, LABEL, if auto { d.accent.accent_text() } else { SOFT }, Align::Center);
+    // the track: a 6 px line 8 px inside the hit area's ends, filled up to the knob
+    let line = Rect::new(g.track.x + 8.0, g.track.cy() - 3.0, g.track.w - 16.0, 6.0);
+    let t = f32::from(value.unwrap_or(auto_at).clamp(min, max) - min) / f32::from((max - min).max(1));
+    c.fill(line, 3.0, Rgba::white(0.12));
+    c.fill(Rect::new(line.x, line.y, line.w * t, line.h), 3.0, if auto { d.accent.fade(0.45) } else { d.accent });
+    let grow = f.hover(base, 140, SPRING);
+    let (kx, rad) = (line.x + line.w * t, 8.0 + 1.5 * grow);
+    c.circle(kx, line.y + 3.0, rad, Rgba::pure_white(1.0));
+    c.ring(Rect::new(kx - rad, line.y + 3.0 - rad, 2.0 * rad, 2.0 * rad), rad, 0.5, Rgba::css(0, 0, 0, 0.25));
 }
 
 fn draw_seg(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, labels: &[String], cur: usize, base: i32) {

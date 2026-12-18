@@ -574,6 +574,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         SYNC_BARS => {
             SYNC_PENDING.set(false);
             bars::sync();
+            bars::invalidate_all(); // a size slider of the panel moved: every bar draws again at the new sizes
         }
         TILE_WINDOWS => run::ctrl_alt(wp),
         DESK_KEY => desks_win::key(wp),

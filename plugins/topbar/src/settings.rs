@@ -21,6 +21,19 @@ pub(crate) unsafe fn settings_toggle() {
     });
 }
 
+/// A size slider of the panel moved while the button is still down. The panel's drag cannot ask `act` for a relook (it runs inside
+/// the panel's own handler), so the bar is asked by a message of its own window: it places and draws every bar again a moment
+/// later, and the bars follow the slider as it is dragged.
+pub(crate) fn sizes_moved() {
+    if SYNC_PENDING.replace(true) {
+        return; // one is on its way
+    }
+    // SAFETY: posts a message to the bar's own window.
+    if unsafe { PostMessageW(BAR.load(Relaxed) as HWND, SYNC_BARS, 0, 0) } == 0 {
+        SYNC_PENDING.set(false);
+    }
+}
+
 /// The island's menu asked for its settings: the panel opens on "Widgets and tray", where the island's group is.
 pub(crate) unsafe fn island_settings() {
     if ui::panel::is_open(ui::panel::Id::Bar) {

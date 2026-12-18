@@ -147,12 +147,17 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
     barui::View {
         style: style(),
         side: i18n::style::side(),
-        size: i18n::style::bar_size(),
+        // the load capsule's measures follow the size class: with the "Taskbar size" slider, the class the bar's thickness is nearest to
+        size: i18n::style::BAR_PCT.get().map_or_else(i18n::style::bar_size, |p| barui::size_for_pct(style(), i18n::style::side(), p)),
         align_left: i18n::style::align_left(),
         fit: i18n::style::FIT_CONTENT.get(),
         start_left: i18n::style::start_left(),
         buttons: i18n::style::BAR_BUTTONS.map(|f| f.get()),
         icon: i18n::style::app_icon(),
+        bar_pct: i18n::style::BAR_PCT.get(),
+        button_pct: i18n::style::BUTTON_PCT.get(),
+        icon_pct: i18n::style::ICON_PCT.get(),
+        gap_pct: i18n::style::GAP_PCT.get(),
         screen: (mon.w() as f32 / s, mon.h() as f32 / s),
         full,
         op: i18n::style::bar_opacity() as f32 / 100.0,

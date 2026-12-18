@@ -132,7 +132,7 @@ fn dock() -> bool {
 }
 /// The bar's look now: thickness, gap to the screen edge, corner radius (spec section 1).
 fn shape() -> barui::Shape {
-    barui::shape(style(), i18n::style::side(), i18n::style::bar_size())
+    barui::shape_for(style(), i18n::style::side(), i18n::style::bar_size(), i18n::style::BAR_PCT.get())
 }
 /// Design pixels to device pixels, rounded like the renderer does.
 fn dp(v: f32) -> i32 {

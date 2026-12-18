@@ -125,6 +125,11 @@ const SHOW_ALL: i32 = 640;
 const APPS_ON: i32 = 650; // + 0 all bars, 1 where the window is
 const OTHER_BARS: i32 = 660; // + 0 like Windows 11, 1 the same as the main bar
 const APP_ICON: i32 = 680; // + the place in `style::APP_ICON_SIZES`
+// the size sliders of the buttons page, each `+ 0` the track, `+ 1` minus, `+ 2` plus, `+ 3` Auto
+const SL_BAR: i32 = 740; // the bar's thickness
+const SL_BUTTON: i32 = 750; // an app button's side
+const SL_ICON: i32 = 760; // an app icon's side
+const SL_GAP: i32 = 770; // the room between app buttons
 const AUTOHIDE: i32 = 690; // + the place in `style::AutoHide::ALL`
 const ISLAND: i32 = 693; // the Dynamic Island
 const ISLAND_FOLD: i32 = 694; // its "fold to a thin line"
@@ -326,6 +331,9 @@ enum K {
     Chip { i: usize, hex: u32 },
     ChipReset(&'static str),
     Seg { labels: Vec<String>, cur: usize, base: i32 },
+    /// A percentage slider: its label, the value (`None`: Auto, drawn at `auto_at`), the range, and the first of its four ids
+    /// (`SlGeo` has the parts, which are `K::Hit` areas).
+    Slider { label: &'static str, value: Option<u16>, auto_at: u16, min: u16, max: u16, base: i32 },
     /// An option of a segmented control (hit area only).
     Hit,
     /// A switch of a group: the label and the line under it as they wrap, the keys of a shortcut before the switch.
@@ -362,6 +370,8 @@ enum R {
     /// `id` 0: not something the bar can change, shown as the machine has it and greyed out.
     Sw { id: i32, label: &'static str, sub: &'static str, kbd: &'static [&'static str], on: bool },
     Seg { base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize },
+    /// A percentage slider with steps of 1 and an Auto: `value` is what is chosen (`None`: Auto, shown at `auto_at`).
+    Slider { base: i32, label: &'static str, value: Option<u16>, auto_at: u16, min: u16, max: u16 },
     Link(i32, Row),
 }
 
@@ -414,6 +424,57 @@ impl B {
 }
 
 type Measure<'a> = &'a mut dyn FnMut(&str, Font) -> f32;
+
+/// The height of a slider row: the label and its buttons, then the track.
+const SLIDER_H: f32 = 64.0;
+
+/// The parts of a slider row `r`: the label, the 1 % steps, the value, the Auto chip and the track (a hit area; the line and the
+/// knob are drawn 8 px inside its ends, so the knob stays in the row at both ends).
+struct SlGeo {
+    label: Rect,
+    minus: Rect,
+    value: Rect,
+    plus: Rect,
+    auto: Rect,
+    track: Rect,
+}
+
+fn slider_geo(r: Rect) -> SlGeo {
+    let top = r.y + 7.0;
+    let auto = Rect::new(r.x + r.w - 10.0 - 48.0, top, 48.0, 24.0);
+    let plus = Rect::new(auto.x - 4.0 - 24.0, top, 24.0, 24.0);
+    let value = Rect::new(plus.x - 46.0, top, 46.0, 24.0);
+    let minus = Rect::new(value.x - 24.0, top, 24.0, 24.0);
+    let label = Rect::new(r.x + 10.0, top + 3.0, (minus.x - 6.0 - (r.x + 10.0)).max(40.0), 18.0);
+    SlGeo { label, minus, value, plus, auto, track: Rect::new(r.x + 10.0, r.y + 36.0, r.w - 20.0, 24.0) }
+}
+
+/// The slider that owns `id`: its first id, its setting, and which part of it `id` is (0 track, 1 minus, 2 plus, 3 Auto).
+fn slider_of(id: i32) -> Option<(i32, &'static style::Pct, i32)> {
+    [(SL_BAR, &style::BAR_PCT), (SL_BUTTON, &style::BUTTON_PCT), (SL_ICON, &style::ICON_PCT), (SL_GAP, &style::GAP_PCT)]
+        .into_iter()
+        .find(|&(base, _)| (base..base + 4).contains(&id))
+        .map(|(base, pct)| (base, pct, id - base))
+}
+
+/// Where a slider's knob stands in Auto, in percent: about where the design's own size is, so a step from Auto starts there.
+fn auto_at(base: i32) -> u16 {
+    let (st, side, size) = (style::style(), style::side(), style::bar_size());
+    let thick = super::bar::shape(st, side, size).thick;
+    let vert = side != Side::Bottom;
+    match base {
+        SL_BAR => [85, 100, 115][usize::from(size.min(2))],
+        SL_BUTTON => ((if st == Style::Dock { 56.0 } else if vert { thick - 8.0 } else { 42.0 }) / thick * 100.0).round().clamp(1.0, 100.0) as u16,
+        SL_ICON => 71,
+        _ => if vert { 5 } else { 10 },
+    }
+}
+
+/// The value of slider `pct` for a pointer at `x` over the track `r`.
+fn slider_value(pct: &style::Pct, r: Rect, x: f32) -> u16 {
+    let t = ((x - (r.x + 8.0)) / (r.w - 16.0)).clamp(0.0, 1.0);
+    pct.min + (t * f32::from(pct.max - pct.min)).round() as u16
+}
 
 /// Breaks `s` into lines no wider than `w`: at spaces, or between letters when a word is too long (Chinese, Japanese).
 fn wrap(m: Measure<'_>, s: &str, f: Font, w: f32) -> Vec<String> {
@@ -802,7 +863,7 @@ impl SettingsPanel {
             short: t!("Панель", "Bar layout", ja: "バー", pt: "Barra", zh: "任务栏"),
             title: t!("Расположение панели", "Bar layout", ja: "バーのレイアウト", pt: "Layout da barra", zh: "任务栏布局"),
             sub: t!("Где она стоит и какого размера", "Where it sits and how big it is", ja: "位置とサイズ", pt: "Onde fica e o tamanho", zh: "位置和大小"),
-            sum: format!("{} · {}", side_name(side), size_name(size)),
+            sum: format!("{} · {}", side_name(side), style::BAR_PCT.get().map_or_else(|| size_name(size).to_string(), |p| format!("{p}%"))),
             groups: vec![
                 Grp {
                     title: "",
@@ -1039,14 +1100,17 @@ impl SettingsPanel {
                 sw(BEHAVIOR + 15, t!("Язык ввода", "Input language", ja: "入力言語", pt: "Idioma de entrada", zh: "输入语言"), "", style::SHOW_INPUT_LANGUAGE.get()),
                 sw(BEHAVIOR + 16, t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启"), "", style::SHOW_RESTART.get()),
                 sw(BEHAVIOR + 17, t!("Выключение", "Shutdown", ja: "シャットダウン", pt: "Desligar", zh: "关机"), "", style::SHOW_SHUTDOWN.get()),
-            ] }, Grp { title: "", rows: vec![R::Seg {
-                // here and not beside Size: the layout page is as tall as a 900 px screen lets it be
-                base: APP_ICON,
-                label: t!("Значки программ", "App icons", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标"),
-                opts: vec![t!("Авто", "Auto", ja: "自動", pt: "Auto", zh: "自动"), "16 px", "20 px", "24 px", "28 px", "32 px"],
-                cur: style::APP_ICON_SIZES.iter().position(|&s| s == style::app_icon()).unwrap_or(0),
-            },
-            // the length of the bar: here too, beside the icons' size, for the same reason
+            ] }, Grp {
+                // the sizes: every one a percentage, any whole number in its range, and Auto for the design's own
+                title: t!("Размеры и расстояния", "Size and spacing", ja: "サイズと間隔", pt: "Tamanho e espaçamento", zh: "大小与间距"),
+                rows: vec![
+                    R::Slider { base: SL_BAR, label: t!("Размер панели", "Taskbar size", ja: "バーのサイズ", pt: "Tamanho da barra", zh: "任务栏大小"), value: style::BAR_PCT.get(), auto_at: auto_at(SL_BAR), min: style::BAR_PCT.min, max: style::BAR_PCT.max },
+                    R::Slider { base: SL_BUTTON, label: t!("Размер кнопок", "Button size", ja: "ボタンのサイズ", pt: "Tamanho dos botões", zh: "按钮大小"), value: style::BUTTON_PCT.get(), auto_at: auto_at(SL_BUTTON), min: style::BUTTON_PCT.min, max: style::BUTTON_PCT.max },
+                    R::Slider { base: SL_ICON, label: t!("Размер значков", "Icon size", ja: "アイコンのサイズ", pt: "Tamanho dos ícones", zh: "图标大小"), value: style::ICON_PCT.get(), auto_at: auto_at(SL_ICON), min: style::ICON_PCT.min, max: style::ICON_PCT.max },
+                    R::Slider { base: SL_GAP, label: t!("Расстояние между кнопками", "Space between buttons", ja: "ボタンの間隔", pt: "Espaço entre botões", zh: "按钮间距"), value: style::GAP_PCT.get(), auto_at: auto_at(SL_GAP), min: style::GAP_PCT.min, max: style::GAP_PCT.max },
+                ],
+            }, Grp { title: "", rows: vec![
+            // the length of the bar: here too, beside the buttons' sizes, for the same reason (the layout page is as tall as a 900 px screen lets it be)
             sw(
                 if dock || side != Side::Bottom { 0 } else { FIT },
                 t!("Длина по содержимому", "Fit width to content", ja: "コンテンツに合わせた幅", pt: "Largura pelo conteúdo", zh: "按内容调整宽度"),
@@ -1069,6 +1133,7 @@ impl SettingsPanel {
                 rows.extend(g.rows.into_iter().filter(|r| match r {
                     R::Sw { label, sub, kbd, .. } => has(&[label, sub, c.title, g.title, &kbd.join("+")]),
                     R::Seg { label, opts, .. } => has(&[label, c.title, g.title, &opts.join(" ")]),
+                    R::Slider { label, .. } => has(&[label, c.title, g.title]),
                     R::Link(_, row) => has(&[&row.label, row.sub, c.title, g.title]),
                 }));
             }
@@ -1122,6 +1187,15 @@ impl SettingsPanel {
                         b.text(Rect::new(x + 10.0, ry + 9.0, w - 20.0, 16.0), *label, BODY, Tone::Ink);
                         Self::seg(b, *base, Rect::new(x + 7.0, ry + 32.0, w - 14.0, 34.0), opts.iter().map(ToString::to_string).collect(), *cur);
                         73.0
+                    }
+                    R::Slider { base, label, value, auto_at, min, max } => {
+                        let row = Rect::new(x, ry, w, SLIDER_H);
+                        b.put(0, row, K::Slider { label, value: *value, auto_at: *auto_at, min: *min, max: *max, base: *base });
+                        let g = slider_geo(row);
+                        for (id, r) in [(*base, g.track), (*base + 1, g.minus), (*base + 2, g.plus), (*base + 3, g.auto)] {
+                            b.put(id, r, K::Hit);
+                        }
+                        SLIDER_H
                     }
                     R::Link(id, row) => {
                         let h = if row.sub.is_empty() { 42.0 } else { 44.0 };
@@ -1399,6 +1473,24 @@ impl Content for SettingsPanel {
         self.items.iter().rev().find(|it| it.id != 0 && it.r.contains(x, y)).map(|it| it.id)
     }
 
+    /// A size slider's track under the pointer, held or just pressed: the value under it, at once, so the bar follows.
+    fn drag(&mut self, id: i32, x: f32, _y: f32) {
+        let Some((_, pct, 0)) = slider_of(id) else { return };
+        let Some(track) = self.items.iter().find(|it| it.id == id).map(|it| it.r) else { return };
+        let v = slider_value(pct, track, x);
+        if pct.get() != Some(v) {
+            pct.set(Some(v));
+            crate::settings::sizes_moved(); // the bars are placed and drawn again by their own window a moment later
+        }
+    }
+
+    /// The button came up on a slider: the bars are looked at once more, in full (the icons' size, the panel's place).
+    fn released(&mut self, id: i32, cx: &mut Cx) {
+        if slider_of(id).is_some_and(|(_, _, part)| part == 0) {
+            self.relook(cx);
+        }
+    }
+
     fn click(&mut self, id: i32, b: Button, cx: &mut Cx) {
         if b != Button::Left {
             return;
@@ -1514,7 +1606,20 @@ impl Content for SettingsPanel {
             }
             i if (SIZE..SIZE + 3).contains(&i) => {
                 style::set_bar_size((i - SIZE) as u8);
+                style::BAR_PCT.set(None); // a preset is picked: it is the size, not the slider's percentage
                 self.relook(cx);
+            }
+            // the steps and Auto of a size slider (its track acts while it is dragged)
+            i if slider_of(i).is_some_and(|(_, _, part)| part > 0) => {
+                if let Some((base, pct, part)) = slider_of(i) {
+                    let now = pct.get().unwrap_or_else(|| auto_at(base));
+                    pct.set(match part {
+                        1 => Some(now.saturating_sub(1).max(pct.min)),
+                        2 => Some((now + 1).min(pct.max)),
+                        _ => None,
+                    });
+                    self.relook(cx);
+                }
             }
             i if (BEHAVIOR..BEHAVIOR + SWITCHES).contains(&i) => self.toggle((i - BEHAVIOR) as usize, cx),
             SHOW_ALL => {

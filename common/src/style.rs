@@ -387,6 +387,58 @@ pub fn set_app_icon(px: u8) {
     APP_ICON.set(i, &APP_ICON_SIZES[i].to_string());
 }
 
+/// A size or a space chosen as a percentage, in a file of its own under %ProgramData%\WinRust: `auto` (or no file) is the
+/// design's own value, else a number from `min` to `max`. The file's text is any whole percentage, so 1 is 1 % and 70 is 70 %.
+/// The choice keeps `value - min + 1`, 0 being Auto: a space of 0 % is a value, not "auto".
+pub struct Pct {
+    c: Choice,
+    pub min: u16,
+    pub max: u16,
+}
+
+impl Pct {
+    const fn new(file: &'static str, min: u16, max: u16) -> Pct {
+        Pct { c: Choice::new(file), min, max }
+    }
+
+    /// The chosen percentage; `None` is Auto.
+    pub fn get(&self) -> Option<u16> {
+        let (lo, hi) = (self.min, self.max);
+        let i = self.c.get(|s| s.trim().trim_end_matches('%').trim().parse::<u16>().map_or(0, |v| usize::from(v.clamp(lo, hi) - lo) + 1));
+        (i > 0).then(|| (i - 1) as u16 + lo)
+    }
+
+    /// Switches this process, writes the choice (a value outside `min..=max` is held to it) and tells the other windows.
+    pub fn set(&self, v: Option<u16>) {
+        match v {
+            Some(v) => {
+                let v = v.clamp(self.min, self.max);
+                self.c.set(usize::from(v - self.min) + 1, &v.to_string());
+            }
+            None => self.c.set(0, "auto"),
+        }
+    }
+}
+
+/// The bar's thickness as a percentage of the normal bar (54 dips, the dock's 64). Auto: the Small, Normal or Large of "Size".
+pub static BAR_PCT: Pct = Pct::new("bar-pct.txt", 70, 250);
+/// An app button's side as a percentage of the bar's thickness (never more: a button cannot be bigger than its bar). Auto: the
+/// design's own size.
+pub static BUTTON_PCT: Pct = Pct::new("button-pct.txt", 1, 100);
+/// An app icon's side as a percentage of its button (never more: an icon cannot be bigger than its button). Auto: the "App icons"
+/// size, else the design's own.
+pub static ICON_PCT: Pct = Pct::new("icon-pct.txt", 1, 100);
+/// The room between two app buttons as a percentage of a button's length along the bar: 0 puts them side by side. Auto: the
+/// design's own.
+pub static GAP_PCT: Pct = Pct::new("button-gap-pct.txt", 0, 100);
+
+/// The four percentages back to Auto.
+fn reset_pcts() {
+    for p in [&BAR_PCT, &BUTTON_PCT, &ICON_PCT, &GAP_PCT] {
+        p.set(None);
+    }
+}
+
 pub fn accent() -> Accent {
     Accent::ALL[ACCENT.get(|s| Accent::parse(s) as usize)]
 }
@@ -1165,6 +1217,7 @@ pub fn reset_all() {
     set_side(Side::Bottom);
     set_bar_size(1);
     set_app_icon(0);
+    reset_pcts();
     set_autohide(AutoHide::Off);
     set_align_left(false);
     set_start_left(false);
