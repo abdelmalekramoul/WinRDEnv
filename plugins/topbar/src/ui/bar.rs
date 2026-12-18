@@ -479,12 +479,12 @@ const fn mid_gap(vert: bool) -> f32 {
 /// A bar thinner than the design's own (the "Taskbar size" slider goes down to `MIN_THICK`): what is taller than the bar less
 /// 2 px each side is brought down to that, the square buttons in both ways, so nothing leaves the bar. The Show desktop strip
 /// is the bar's whole thickness by design and stays. A bar of the design's own thickness or more is left as it is.
-fn fit_cells(gs: &mut [Vec<Cell>; 3], thick: f32, dock: bool) {
+fn fit_cells(gs: &mut [Vec<Cell>; 3], thick: f32, dock: bool, sized_apps: bool) {
     if thick >= if dock { 56.0 } else { 46.0 } {
         return;
     }
     let room = thick - 4.0;
-    for c in gs.iter_mut().flatten().filter(|c| c.kind != Some(Kind::ShowDesk) && c.cross > room) {
+    for c in gs.iter_mut().flatten().filter(|c| c.kind != Some(Kind::ShowDesk) && !(sized_apps && c.kind == Some(Kind::App)) && c.cross > room) {
         if c.kind.is_some() && (c.main - c.cross).abs() < 0.5 {
             c.main *= room / c.cross;
         }
@@ -642,7 +642,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     let (gap_mid, gap_right) = (mid_gap(vert), if dock { 0.0 } else { 2.0 });
     let gap_left = if vert { 2.0 } else { 0.0 };
     let mut gs = groups(g, v, &sh, None, clock_extra);
-    fit_cells(&mut gs, thick, dock);
+    fit_cells(&mut gs, thick, dock, v.button_pct.is_some());
     let (mut l1, mut l2, mut l3) = (group_len(&gs[0], gap_left), group_len(&gs[1], gap_mid), group_len(&gs[2], gap_right));
     // too long for the bar: the app buttons give way, first by shrinking, then (nothing to scroll to yet: ponytail, an overflow
     // menu would be the way) the last ones are left off, so that nothing overlaps the right group or leaves the screen. The dock
@@ -659,7 +659,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
         let cur = gs[1][head].main;
         let shrink = ((l2 - room) / n as f32).ceil();
         gs = groups(g, v, &sh, Some((cur - shrink).max(20.0).min(cur)), clock_extra); // never longer than it was: a small button stays
-        fit_cells(&mut gs, thick, dock);
+        fit_cells(&mut gs, thick, dock, v.button_pct.is_some());
         (l1, l2, l3) = (group_len(&gs[0], gap_left), group_len(&gs[1], gap_mid), group_len(&gs[2], gap_right));
         while l2 > room && gs[1].len() > head {
             gs[1].pop();

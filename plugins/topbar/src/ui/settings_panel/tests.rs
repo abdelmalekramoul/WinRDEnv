@@ -153,10 +153,10 @@ fn a_page_change_resizes_the_panel_and_keeps_its_bottom_against_the_bar() {
     assert_eq!((w, h, y + h), (392, 643 + 36, 846 - 12)); // the 36 px title bar is above the page // 12 above the bar, as the mockup's `bottom: var(--pb)`
     assert_eq!(x, 12);
     // a click on the Colors tile (client coordinates: the room m around the box is in the window)
-    p.button(x - shown.win.0 + 100, y - shown.win.1 + 360, Button::Left);
+    p.button(x - shown.win.0 + 100, y - shown.win.1 + 360 + 36, Button::Left); // 36: the title bar above the page
     p.frame(&mut g, 16);
     let (x2, y2, w2, h2) = p.rect();
-    assert_eq!((x2, w2, h2), (12, 392, 532));
+    assert_eq!((x2, w2, h2), (12, 392, 532 + 36));
     assert_eq!(y2 + h2, 846 - 12);
     p.frame(&mut g, 400);
 }
