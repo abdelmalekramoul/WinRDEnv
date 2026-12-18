@@ -945,10 +945,12 @@ impl Popup {
         let s = self.scale;
         let (bw, bh) = ((w * s).round() as i32, (h * s).round() as i32);
         let size = (bw as f32 / s, bh as f32 / s);
-        if size == self.size {
+        let place = self.content.place();
+        if size == self.size && place.along == self.place.along {
             return;
         }
         self.size = size;
+        self.place = place; // a content that was dragged or maximized asks for another place
         self.reposition(bw, bh);
     }
 

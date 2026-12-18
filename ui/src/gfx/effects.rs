@@ -238,6 +238,16 @@ impl Canvas<'_> {
         m
     }
 
+    /// Runs `f` with everything it draws cut to the rectangle `r` (in the coordinates in force now): a scrolling list's window.
+    pub fn clipped(&mut self, r: Rect, f: impl FnOnce(&mut Self)) {
+        let rt = self.rt();
+        // SAFETY: the clip is popped after `f`, on the same target.
+        unsafe { rt.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        f(self);
+        // SAFETY: popping the clip pushed above.
+        unsafe { rt.PopAxisAlignedClip() };
+    }
+
     /// Draws `f` scaled by `k` around `(cx, cy)` and moved by `(dx, dy)` — CSS `transform: translate() scale()`. It composes
     /// with an enclosing call, so a panel's pose and an item's own motion add up.
     pub fn transformed(&mut self, cx: f32, cy: f32, k: f32, dx: f32, dy: f32, f: impl FnOnce(&mut Self)) {

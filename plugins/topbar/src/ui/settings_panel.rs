@@ -130,6 +130,15 @@ const SL_BAR: i32 = 740; // the bar's thickness
 const SL_BUTTON: i32 = 750; // an app button's side
 const SL_ICON: i32 = 760; // an app icon's side
 const SL_GAP: i32 = 770; // the room between app buttons
+// the window's own bar: the caption (drag), the three buttons, and the scrollbar
+const TB_DRAG: i32 = 790;
+const TB_MIN: i32 = 791;
+const TB_MAX: i32 = 792;
+const TB_CLOSE: i32 = 793;
+const SB_TRACK: i32 = 794;
+/// The title bar's height and the width of each of its buttons, DIPs.
+const TB: f32 = 36.0;
+const TB_BTN: f32 = 46.0;
 const AUTOHIDE: i32 = 690; // + the place in `style::AutoHide::ALL`
 const ISLAND: i32 = 693; // the Dynamic Island
 const ISLAND_FOLD: i32 = 694; // its "fold to a thin line"
@@ -425,6 +434,15 @@ impl B {
 
 type Measure<'a> = &'a mut dyn FnMut(&str, Font) -> f32;
 
+/// The part of the screen windows may stand in (device pixels): left, top, right, bottom.
+fn work_area() -> (i32, i32, i32, i32) {
+    use windows_sys::Win32::Foundation::RECT;
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: fills the rectangle behind the pointer.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(windows_sys::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA, 0, std::ptr::addr_of_mut!(r).cast(), 0) };
+    (r.left, r.top, r.right, r.bottom)
+}
+
 /// The height of a slider row: the label and its buttons, then the track.
 const SLIDER_H: f32 = 64.0;
 
@@ -542,6 +560,19 @@ pub struct SettingsPanel {
     query: String,
     items: Vec<Item>,
     size: (f32, f32),
+    /// The page's whole height, and how far it is scrolled up (the window is shorter when the screen is).
+    content_h: f32,
+    scroll: f32,
+    /// The window's size: the page under a title bar, or the work area when maximized.
+    win: (f32, f32),
+    maxed: bool,
+    /// Where the window was dragged to (device pixels); `None`: beside the bar.
+    abs: Option<(i32, i32)>,
+    /// What the frame was last told about the place (maximized, dragged to).
+    pl: (bool, Option<(i32, i32)>),
+    /// The pointer's offset from the window's corner when the caption was picked up, device pixels.
+    grab: (i32, i32),
+    scale: f32,
     sys: System,
     /// What the layout was made for: the language (texts), so a new language relays out.
     built: Option<(Page, Lang, bool)>,
@@ -566,9 +597,17 @@ impl SettingsPanel {
             upd: Upd::Idle,
             query: String::new(),
             items: Vec::new(),
-            size: (W, MAIN_H),
+            size: (W, MAIN_H + TB),
             sys,
             built: None,
+            content_h: MAIN_H,
+            scroll: 0.0,
+            win: (W, MAIN_H + TB),
+            maxed: false,
+            abs: None,
+            pl: (false, None),
+            grab: (0, 0),
+            scale: 1.0,
         }
     }
 
@@ -595,8 +634,67 @@ impl SettingsPanel {
         self
     }
 
+    /// Builds the page and works out the window around it: the page under the title bar, as tall as the screen lets it be.
+    fn lay(&mut self, g: &mut Gfx) -> (f32, f32) {
+        let (items, h) = self.build(&mut |s, f| g.measure(s, f));
+        self.items = items;
+        self.content_h = h;
+        self.scale = g.scale();
+        let (l, t, r, b) = work_area();
+        let (ww, wh) = if r > l && b > t { ((r - l) as f32 / self.scale, (b - t) as f32 / self.scale) } else { (4000.0, 4000.0) };
+        self.win = if self.maxed { (ww, wh) } else { (W, (h + TB).min((wh - 24.0).max(240.0))) };
+        self.scroll = self.scroll.clamp(0.0, self.scroll_max());
+        self.win
+    }
+
+    /// `hit` for a point of the page's own coordinates (what the tests and the mockup measure): the title bar and the scroll moved out.
+    #[cfg(test)]
+    fn hit_page(&self, x: f32, y: f32) -> Option<i32> {
+        let (ox, oy) = self.off();
+        self.hit(x + ox, y + oy)
+    }
+
+    /// How far the page can be scrolled: what does not fit under the title bar.
+    fn scroll_max(&self) -> f32 {
+        (self.content_h - (self.win.1 - TB)).max(0.0)
+    }
+
+    /// Where the page's own coordinates start in the window: centred when the window is wider, under the title bar, scrolled.
+    fn off(&self) -> (f32, f32) {
+        (((self.win.0 - W) / 2.0).max(0.0), TB - self.scroll)
+    }
+
+    /// The title bar with its three buttons, and the scrollbar of a page taller than the window.
+    fn chrome(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
+        let (w, h) = self.win;
+        c.fill(Rect::new(0.0, 0.0, w, TB), 0.0, Rgba::white(0.05));
+        c.fill(Rect::new(0.0, TB - 1.0, w, 1.0), 0.0, Rgba::white(0.08));
+        c.text(t!("Настройки", "Settings", ja: "設定", pt: "Configurações", zh: "设置"), Rect::new(16.0, 0.0, (w - 3.0 * TB_BTN - 24.0).max(40.0), TB), MEDIUM, INK, Align::Start);
+        let btn = |k: f32| Rect::new(w - TB_BTN * k, 0.0, TB_BTN, TB);
+        for (id, k, path) in [
+            (TB_MIN, 3.0, "M5 12h14"),
+            (TB_MAX, 2.0, if self.maxed { "M8 8h10v10H8zM6 15V6h9" } else { "M6 6h12v12H6z" }),
+            (TB_CLOSE, 1.0, "M6 6l12 12M18 6L6 18"),
+        ] {
+            let r = btn(k);
+            let hot = f.hover(id, 140, SPRING);
+            c.fill(r, 0.0, if id == TB_CLOSE { RED.fade(0.9 * hot) } else { Rgba::white(0.1 * hot) });
+            c.icon(path, (r.cx(), r.cy()), 16.0, 1.8, INK, 0.0);
+        }
+        let max = self.scroll_max();
+        if max > 0.0 {
+            let (body, total) = (h - TB, self.content_h);
+            let thumb = (body * body / total).max(28.0).min(body);
+            let y = TB + (body - thumb) * (self.scroll / max);
+            let hot = f.hover(SB_TRACK, 140, SPRING);
+            c.fill(Rect::new(w - 9.0, TB + 4.0, 6.0, (body - 8.0).max(0.0)), 3.0, Rgba::white(0.05));
+            c.fill(Rect::new(w - 9.0, y + 4.0, 6.0, (thumb - 8.0).max(8.0)), 3.0, Rgba::white(0.28 + 0.2 * hot));
+        }
+    }
+
     fn go(&mut self, page: Page, forward: bool) {
         self.page = page;
+        self.scroll = 0.0;
         self.query.clear();
         self.dir = Some(forward);
         self.page_at = None;
@@ -1346,11 +1444,24 @@ impl Content for SettingsPanel {
     }
 
     fn look(&self) -> Look {
-        Look::glass(22.0, 0.86, Shadow { dy: 30.0, blur: 80.0, color: Rgba::css(0, 0, 0, 0.6) })
+        // opaque: the window can be moved off the screen it was opened over, which the glass would show
+        Look::glass(22.0, 1.0, Shadow { dy: 30.0, blur: 80.0, color: Rgba::css(0, 0, 0, 0.6) })
     }
 
     fn place(&self) -> Place {
-        Place { along: Along::Corner, gap: 12.0 }
+        if self.maxed {
+            let (l, t, ..) = work_area();
+            Place { along: Along::Abs(l, t), gap: 0.0 }
+        } else if let Some((x, y)) = self.abs {
+            Place { along: Along::Abs(x, y), gap: 12.0 }
+        } else {
+            Place { along: Along::Corner, gap: 12.0 }
+        }
+    }
+
+    /// A window: it stays open when another one is clicked (the title bar's buttons, Esc and the bar's button close it).
+    fn modal(&self) -> bool {
+        true
     }
 
     /// `bsIn`: from a button-sized rounded square above the gear, 40 px lower, to the whole panel.
@@ -1364,15 +1475,18 @@ impl Content for SettingsPanel {
     }
 
     fn size(&mut self, g: &mut Gfx) -> (f32, f32) {
-        let (items, h) = self.build(&mut |s, f| g.measure(s, f));
-        self.items = items;
-        self.size = (W, h);
+        self.size = self.lay(g);
         self.built = Some((self.page, lang(), self.tiled));
         self.size
     }
 
     fn max_size(&mut self, _g: &mut Gfx) -> Option<(f32, f32)> {
-        Some((W, 840.0)) // the layout page, with room for its notes under the switches a dock greys out
+        Some((W, 840.0 + TB)) // the layout page, with room for its notes under the switches a dock greys out, and the title bar
+    }
+
+    /// The wheel scrolls a page that is taller than the window.
+    fn wheel(&mut self, _x: f32, _y: f32, up: bool) {
+        self.scroll = (self.scroll + if up { -56.0 } else { 56.0 }).clamp(0.0, self.scroll_max());
     }
 
     /// The main page has the search field: what is typed goes to it.
@@ -1408,10 +1522,10 @@ impl Content for SettingsPanel {
     }
 
     fn resized(&mut self, g: &mut Gfx, _now: u64) -> Option<(f32, f32)> {
-        let (items, h) = self.build(&mut |s, f| g.measure(s, f));
-        self.items = items;
-        let new = (W, h);
-        (new != std::mem::replace(&mut self.size, new)).then_some(new)
+        let new = self.lay(g);
+        let key = (self.maxed, self.abs);
+        let changed = new != std::mem::replace(&mut self.size, new) || key != std::mem::replace(&mut self.pl, key);
+        changed.then_some(new)
     }
 
     fn draw(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
@@ -1438,8 +1552,11 @@ impl Content for SettingsPanel {
             None => (1.0, 0.0),
         };
         let items = &self.items;
+        let (ox, oy) = self.off();
+        let body = Rect::new(0.0, TB, self.win.0, (self.win.1 - TB).max(0.0));
+        c.clipped(body, |c| {
         c.faded(po, |c| {
-            c.transformed(0.0, 0.0, 1.0, pdx, 0.0, |c| {
+            c.transformed(0.0, 0.0, 1.0, pdx + ox, oy, |c| {
                 let mut i = 0;
                 while i < items.len() {
                     // one run of items of the same stage rises together
@@ -1467,14 +1584,47 @@ impl Content for SettingsPanel {
                 }
             });
         });
+        });
+        self.chrome(c, f);
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<i32> {
-        self.items.iter().rev().find(|it| it.id != 0 && it.r.contains(x, y)).map(|it| it.id)
+        let (w, h) = self.win;
+        if x < 0.0 || y < 0.0 || x >= w || y >= h {
+            return None;
+        }
+        if y < TB {
+            let b = ((w - x) / TB_BTN) as i32; // 0 close, 1 maximize, 2 minimize, more: the caption
+            return Some(match b { 0 => TB_CLOSE, 1 => TB_MAX, 2 => TB_MIN, _ => TB_DRAG });
+        }
+        if self.scroll_max() > 0.0 && x >= w - 14.0 {
+            return Some(SB_TRACK);
+        }
+        let (ox, oy) = self.off();
+        self.items.iter().rev().find(|it| it.id != 0 && it.r.contains(x - ox, y - oy)).map(|it| it.id)
     }
 
     /// A size slider's track under the pointer, held or just pressed: the value under it, at once, so the bar follows.
-    fn drag(&mut self, id: i32, x: f32, _y: f32) {
+    fn drag(&mut self, id: i32, x: f32, y: f32) {
+        if id == TB_DRAG && !self.maxed {
+            // the window follows the pointer: where it was picked up, kept
+            let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            // SAFETY: reads the pointer's place.
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
+            let (l, t, r, b) = work_area();
+            let s = self.scale;
+            let (bw, tb) = ((self.win.0 * s) as i32, (TB * s) as i32);
+            self.abs = Some(((p.x + self.grab.0).clamp(l + 120 - bw, r - 120), (p.y + self.grab.1).clamp(t, (b - tb).max(t))));
+            return;
+        }
+        if id == SB_TRACK {
+            // the thumb follows the pointer
+            let (body, total) = (self.win.1 - TB, self.content_h);
+            let thumb = (body * body / total).max(28.0).min(body);
+            let travel = (body - thumb).max(1.0);
+            self.scroll = (((y - TB - thumb / 2.0) / travel).clamp(0.0, 1.0) * self.scroll_max()).round();
+            return;
+        }
         let Some((_, pct, 0)) = slider_of(id) else { return };
         let Some(track) = self.items.iter().find(|it| it.id == id).map(|it| it.r) else { return };
         let v = slider_value(pct, track, x);
@@ -1497,6 +1647,20 @@ impl Content for SettingsPanel {
         }
         let act = self.info.act;
         match id {
+            TB_CLOSE | TB_MIN => cx.close = true, // minimize hides it: the bar's button brings it back
+            TB_MAX => {
+                self.maxed = !self.maxed;
+                self.abs = None;
+                self.scroll = 0.0;
+            }
+            TB_DRAG => {
+                let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+                // SAFETY: reads the pointer's place.
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
+                self.grab = (cx.at.0 - p.x, cx.at.1 - p.y);
+                self.scale = if cx.scale > 0.0 { cx.scale } else { self.scale };
+            }
+            SB_TRACK => {}
             BACK => self.go(if self.page == Page::Reset { Page::Help } else if self.page == Page::Buttons { Page::Layout } else { Page::Main }, false),
             CLEAR => self.query.clear(),
             i if (THEME..THEME + 3).contains(&i) => {

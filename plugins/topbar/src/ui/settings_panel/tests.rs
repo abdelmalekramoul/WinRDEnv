@@ -17,11 +17,11 @@ fn pages_are_as_tall_as_the_mockups() {
     let mut g = gfx();
     // measured from the mockup's DOM: the pages whose height does not depend on a setting or on how a text wraps
     for (page, themes, h) in [(Page::Main, 0, 643.0), (Page::Colors, 0, 532.0), (Page::Templates, 0, 240.0), (Page::Lang, 0, 326.0), (Page::Help, 0, 260.0), (Page::Reset, 0, 230.0), (Page::Rollback, 0, 230.0)] {
-        assert_eq!(panel(page, themes).size(&mut g), (392.0, h), "{page:?}");
+        assert_eq!(panel(page, themes).size(&mut g), (392.0, h + TB), "{page:?}");
     }
     // two templates: rows of 48 with a gap replace the empty note (56 + 8), and "delete a template" joins the save row (41);
     // under them the "Follow Windows" group: its title (4 + 15 + 7) and a card of two rows (4 + 44 + 44 + 2)
-    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 240.0 - 64.0 + 97.0 + 41.0 + 26.0 + 94.0);
+    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 240.0 - 64.0 + 97.0 + 41.0 + 26.0 + 94.0 + TB);
 }
 
 #[test]
@@ -54,20 +54,20 @@ fn the_main_page_answers_hits_and_keys() {
     let mut p = panel(Page::Main, 0);
     p.size(&mut g);
     // the tiles: two columns of 183 with 6 between, rows of 58 with 6 between, from y 335; the first row is Colors, Templates
-    assert_eq!([(11.0, 336.0), (192.0, 392.0), (200.0, 350.0)].map(|(x, y)| p.hit(x, y)), [Some(GO_COLORS), Some(GO_COLORS), Some(GO_TEMPLATES)]);
-    assert_eq!(p.hit(196.0, 350.0), None); // between the columns
+    assert_eq!([(11.0, 336.0), (192.0, 392.0), (200.0, 350.0)].map(|(x, y)| p.hit_page(x, y)), [Some(GO_COLORS), Some(GO_COLORS), Some(GO_TEMPLATES)]);
+    assert_eq!(p.hit_page(196.0, 350.0), None); // between the columns
     let grid = [[GO_COLORS, GO_TEMPLATES], [GO_LAYOUT, GO_WIDGETS], [GO_WINDOWS, GO_KEYS], [GO_SYSTEM, GO_LANG]];
     for (row, ids) in grid.into_iter().enumerate() {
-        assert_eq!([100.0, 290.0].map(|x| p.hit(x, 360.0 + row as f32 * 64.0)), ids.map(Some), "row {row}");
+        assert_eq!([100.0, 290.0].map(|x| p.hit_page(x, 360.0 + row as f32 * 64.0)), ids.map(Some), "row {row}");
     }
     // under them Updates and Troubleshooting share the row
-    assert_eq!([20.0, 370.0].map(|x| p.hit(x, 612.0)), [Some(GO_UPD), Some(GO_HELP)]);
-    assert_eq!(p.hit(100.0, 150.0), Some(THEME)); // the first theme card
-    assert_eq!(p.hit(100.0, 324.5), None); // the rule
-    assert_eq!(p.hit(100.0, 86.0), None); // the search field: typing goes to it, a click does nothing
+    assert_eq!([20.0, 370.0].map(|x| p.hit_page(x, 612.0)), [Some(GO_UPD), Some(GO_HELP)]);
+    assert_eq!(p.hit_page(100.0, 150.0), Some(THEME)); // the first theme card
+    assert_eq!(p.hit_page(100.0, 324.5), None); // the rule
+    assert_eq!(p.hit_page(100.0, 86.0), None); // the search field: typing goes to it, a click does nothing
     // the Appearance row: Light, Dark, Auto in a 262 px control that ends 6 px short of the panel's padding
-    assert_eq!([120.0, 250.0, 374.0].map(|x| p.hit(x, 294.0)), [Some(APPEARANCE), Some(APPEARANCE + 1), Some(APPEARANCE + 2)]);
-    assert_eq!(p.hit(112.0, 294.0), None);
+    assert_eq!([120.0, 250.0, 374.0].map(|x| p.hit_page(x, 294.0)), [Some(APPEARANCE), Some(APPEARANCE + 1), Some(APPEARANCE + 2)]);
+    assert_eq!(p.hit_page(112.0, 294.0), None);
     assert_eq!(p.nav(None, Dir::Down), Some(THEME));
     assert_eq!(p.nav(Some(GO_HELP), Dir::Down), Some(GO_HELP));
 }
@@ -104,7 +104,7 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     // the buttons page, with its four sliders, fits the panel's largest box
     let mut g = gfx();
     let mut p = panel(Page::Buttons, 0);
-    assert!(p.size(&mut g).1 <= 840.0, "the buttons page is too tall");
+    assert!(p.size(&mut g).1 <= 840.0 + TB, "the buttons page is too tall");
     assert_eq!(on(Page::Widgets)[..8], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, BEHAVIOR + 8, BEHAVIOR + 9, NET]); // the island; processor, memory, network; then the graph and the other monitors' tray
     assert_eq!((on(Page::Widgets).len(), on(Page::Widgets)[9]), (10, BEHAVIOR + 11));
     assert_eq!(on(Page::Windows), [BEHAVIOR + 4, TILE, BEHAVIOR + 3, BEHAVIOR + 5, MARK, DISCORD, ATT_DOT, BEHAVIOR + 6, BEHAVIOR + 18, BEHAVIOR + 19, ANIM]); // + 18: never combine, + 19: End process
@@ -115,7 +115,7 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     for page in [Page::Layout, Page::Widgets, Page::Windows, Page::Buttons] {
         let mut p = panel(page, 0);
         let h = p.size(&mut g).1;
-        assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{page:?} {h}");
+        assert!(h - TB <= 900.0 - 54.0 - 12.0 + 16.0, "{page:?} {h}");
     }
 }
 
@@ -131,9 +131,9 @@ fn the_search_finds_switches_by_page_and_they_switch_where_they_are_found() {
     // the rows stand under the field with the ids they have on their page
     let mut p = p.typed("Alt+Tab");
     let (_, h) = p.size(&mut g);
-    assert_eq!(h, 116.0 + 26.0 + 4.0 + 42.0 + 2.0 + 42.0 + 4.0 + 4.0 + 8.0);
-    assert_eq!([150.0, 190.0].map(|y| p.hit(100.0, y)), [Some(BEHAVIOR + 3), Some(BEHAVIOR + 5)]);
-    assert_eq!(p.hit(360.0, 86.0), Some(CLEAR));
+    assert_eq!(h, 116.0 + 26.0 + 4.0 + 42.0 + 2.0 + 42.0 + 4.0 + 4.0 + 8.0 + TB);
+    assert_eq!([150.0, 190.0].map(|y| p.hit_page(100.0, y)), [Some(BEHAVIOR + 3), Some(BEHAVIOR + 5)]);
+    assert_eq!(p.hit_page(360.0, 86.0), Some(CLEAR));
     // nothing found: the hub does not come back, a line says so
     let mut p = p.typed("no such setting");
     p.size(&mut g);
