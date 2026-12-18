@@ -69,7 +69,7 @@ impl Default for Fake {
 impl Backend for Fake {
     fn mods(&self) -> Vec<ModInfo> {
         let inst = self.installed.lock().unwrap();
-        NAMES.iter().enumerate().map(|(i, &(name, bulk))| ModInfo { name, installed: inst[i], bulk }).collect()
+        NAMES.iter().enumerate().map(|(i, &(name, bulk))| ModInfo { name, installed: inst[i], bulk, version: None, outdated: false }).collect()
     }
 
     fn install(&self, m: usize) -> Result<String, String> {

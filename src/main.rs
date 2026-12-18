@@ -204,7 +204,13 @@ struct RealBackend;
 
 impl ui::Backend for RealBackend {
     fn mods(&self) -> Vec<ui::ModInfo> {
-        PLUGINS.iter().map(|p| ui::ModInfo { name: p.name, installed: (p.installed)(), bulk: p.bulk }).collect()
+        PLUGINS
+            .iter()
+            .map(|p| {
+                let installed = (p.installed)();
+                ui::ModInfo { name: p.name, installed, bulk: p.bulk, version: installed.then(|| update::module_version(p.name)).flatten(), outdated: installed && update::module_outdated(p.name) }
+            })
+            .collect()
     }
     fn install(&self, m: usize) -> Result<String, String> {
         install_plugin(m)

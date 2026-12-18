@@ -73,6 +73,8 @@ jobs:
           New-Item -ItemType Directory $dir | Out-Null
           $exe = Join-Path $dir 'WinRust.exe'
           Copy-Item target\release\plugin-launcher.exe $exe
+          # the same file under a name with the version, for people to download (the updater keeps using WinRust.exe)
+          Copy-Item $exe (Join-Path $dir 'WinRust_${{ steps.ver.outputs.version }}.exe')
           if ($env:SIGNING_KEY) {
             cargo build --release -p winrust-sign; if ($LASTEXITCODE) { throw 'winrust-sign build failed' }
             $keyDir = Join-Path $env:USERPROFILE '.winrust'

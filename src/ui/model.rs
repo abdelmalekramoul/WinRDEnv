@@ -16,6 +16,9 @@ pub struct ModInfo {
     pub installed: bool,
     /// Part of "install everything"; the ones that are not (debloat, purge) change the system and only go in on request.
     pub bulk: bool,
+    /// The version of the installed module, and whether this installer carries a different build of it.
+    pub version: Option<String>,
+    pub outdated: bool,
 }
 
 /// Everything the window asks of the machine. The real one is in `main.rs`; the one of `--render` and the tests changes nothing.
@@ -253,6 +256,24 @@ impl Model {
         ROWS[r].source == Source::Plugin("purge") && self.installed(r)
     }
 
+    /// The module of row `r` is installed and this installer carries a different build of it: it shows an "Update" button.
+    #[must_use]
+    pub fn outdated(&self, r: usize) -> bool {
+        self.own[r].is_some_and(|m| self.mods[m].installed && self.mods[m].outdated)
+    }
+
+    /// The installed version of the module of row `r`.
+    #[must_use]
+    pub fn module_version(&self, r: usize) -> Option<&str> {
+        self.own[r].and_then(|m| self.mods[m].version.as_deref())
+    }
+
+    /// The single step that updates the module of row `r`.
+    #[must_use]
+    pub fn update_step(&self, r: usize) -> Option<Step> {
+        self.own[r].map(|m| Step { row: r, m, install: true })
+    }
+
     /// Whether the row has a switch of its own.
     #[must_use]
     pub fn live(&self, r: usize) -> bool {
@@ -365,7 +386,7 @@ mod tests {
     fn mods(installed: &[&str]) -> Vec<ModInfo> {
         [("rust-search", true), ("rtaskmgr-win32", true), ("topbar", true), ("rust-explorer", true), ("winrust-disk", true), ("photoview", true), ("videoview", true), ("rust-settings", true), ("rs-term", true), ("rust-explorer-app", true), ("rs-notepad", true), ("rs-calc", true), ("rs-regedit", true), ("rs-events", true), ("rs-devices", true), ("rs-diskmgmt", true), ("debloat", false), ("purge", false)]
             .iter()
-            .map(|&(name, bulk)| ModInfo { name, installed: installed.contains(&name), bulk })
+            .map(|&(name, bulk)| ModInfo { name, installed: installed.contains(&name), bulk, version: None, outdated: false })
             .collect()
     }
 

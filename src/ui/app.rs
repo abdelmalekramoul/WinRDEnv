@@ -40,6 +40,7 @@ pub const ID_PICK_ROW: Id = 600; // + the row's place in the dialog
 pub const ID_GROUP: Id = 200; // + group
 pub const ID_SAFE: Id = 210; // "Safe set", in the first group's heading
 pub const ID_LANG: Id = 300; // + language
+pub const ID_ROW_UPD: Id = 800; // + row: the "Update" button of one module
 pub const ID_ROW: Id = 400; // + row of the table
 
 /// `Cx::dialog`: what comes back as `App::command`.
@@ -139,6 +140,12 @@ pub fn row_of_id(id: Id) -> Option<usize> {
 #[must_use]
 pub fn pick_row_of_id(id: Id) -> Option<usize> {
     (ID_PICK_ROW..ID_PICK_ROW + ROWS.len() as Id).contains(&id).then(|| (id - ID_PICK_ROW) as usize)
+}
+
+/// The row whose "Update" button the id stands for.
+#[must_use]
+pub fn row_upd_of_id(id: Id) -> Option<usize> {
+    (ID_ROW_UPD..ID_ROW_UPD + ROWS.len() as Id).contains(&id).then(|| (id - ID_ROW_UPD) as usize)
 }
 
 impl Installer {
@@ -555,6 +562,12 @@ impl App for Installer {
             return self.click_pick(id, cx);
         }
         match id {
+            i if row_upd_of_id(i).is_some() => {
+                let r = row_upd_of_id(i).unwrap_or_default();
+                if self.phase == Phase::Idle && self.elevated && let Some(st) = self.model.update_step(r) {
+                    self.start_job(vec![st], false, cx);
+                }
+            }
             i if row_of_id(i).is_some() => {
                 let r = row_of_id(i).unwrap_or_default();
                 if self.phase == Phase::Idle {

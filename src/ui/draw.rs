@@ -10,7 +10,7 @@ use winrust_ui::widgets::look::{T1, T2, T3};
 use winrust_ui::widgets::scroll;
 
 use super::app::{
-    ID_BACK, ID_CANCEL, ID_GROUP, ID_INSTALL, ID_LANG, ID_LIST, ID_NEWER, ID_OD, ID_PICK_ALL, ID_PICK_CANCEL, ID_PICK_LIST, ID_PICK_OK, ID_PICK_PANEL, ID_PICK_ROW, ID_PICK_SCRIM, ID_REMOVE_ALL, ID_ROW, ID_SAFE,
+    ID_BACK, ID_CANCEL, ID_ROW_UPD, ID_GROUP, ID_INSTALL, ID_LANG, ID_LIST, ID_NEWER, ID_OD, ID_PICK_ALL, ID_PICK_CANCEL, ID_PICK_LIST, ID_PICK_OK, ID_PICK_PANEL, ID_PICK_ROW, ID_PICK_SCRIM, ID_REMOVE_ALL, ID_ROW, ID_SAFE,
     ID_SIGN_OUT, ID_UPDATE, ID_UPDATE_MENU, Installer, LANGS, Phase, Run,
 };
 use super::catalog::{FOLDER_BACK, FOLDER_FRONT, ListCard, PIC_H, PIC_W, PULSE_BOX, PULSE_LINE, ROWS, Tile};
@@ -325,6 +325,7 @@ impl Installer {
             // what stands at the right: the switch, a state of the job, or a word
             let right = rect.x + rect.w - 10.0;
             let mut text_end = right;
+            let mut upd_w = 0.0_f32;
             if included && !busy {
                 let fnt = Font::new(12.0, 400);
                 let ww = c.measure(t.already, fnt).ceil();
@@ -334,11 +335,22 @@ impl Installer {
                 text_end = x0 - 12.0;
             } else if live && !busy {
                 let sw = Rect::new(right - 38.0, rect.y + 16.0, 38.0, 22.0);
+                if self.model.outdated(r) {
+                    let fnt = Font::new(11.5, 600);
+                    let bw = c.measure(t.update, fnt).ceil() + 20.0;
+                    let br = Rect::new(sw.x - 10.0 - bw, rect.y + 16.0, bw, 22.0);
+                    let bh = f.focusable(ID_ROW_UPD + r as Id, br);
+                    f.hand();
+                    c.fill(br, 11.0, acc.alpha(0.22 + 0.18 * bh.hover));
+                    c.text(t.update, br, fnt, acc.accent_text(), Align::Center);
+                    focus_ring(c, br, 11.0, bh);
+                    upd_w = bw + 10.0;
+                }
                 c.fill(sw, 11.0, Rgba::white(0.14).mix(acc, tog));
                 let k = Rect::new(sw.x + 2.0 + 16.0 * tog, sw.y + 2.0, 18.0, 18.0);
                 c.shadow(k, 9.0, 1.0, 2.0, Rgba::new(0.0, 0.0, 0.0, 0.35));
                 c.fill(k, 9.0, Rgba::pure_white(1.0));
-                text_end = sw.x - 12.0;
+                text_end = sw.x - 12.0 - upd_w;
             } else if let Some(run) = run {
                 // `.st`: slides in 4 px and fades
                 let word = match run {
@@ -401,8 +413,12 @@ impl Installer {
                 c.text(row.key, kr, kf, T2, Align::Center);
                 x += kw + 8.0;
             }
-            if self.model.installed(r) && !riding && x + 60.0 < text_end {
-                pill(c, x, cy, 17.0, 6.0, 6.0, t.installed_chip, Font::new(10.5, 600), Rgba::white(0.07), T2);
+            if self.model.installed(r) && !riding && x + 110.0 < text_end {
+                let chip = match self.model.module_version(r) {
+                    Some(v) => format!("{} {}", t.installed_chip, v.trim()),
+                    None => t.installed_chip.to_string(),
+                };
+                pill(c, x, cy, 17.0, 6.0, 6.0, &chip, Font::new(10.5, 600), Rgba::white(0.07), T2);
             }
             // a few DIPs of the gap to the switch are the line's: Inter at this size is a little wider here than in the browser, and the
             // mockup's longest lines just fit

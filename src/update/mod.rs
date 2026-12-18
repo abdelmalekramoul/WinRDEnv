@@ -80,6 +80,70 @@ fn stale_targets(name: &str, sha: &str) -> (Vec<PathBuf>, Vec<String>) {
     (stale, unreadable)
 }
 
+/// The exes of the payload that make up plugin `plugin` (most are `<plugin>.exe`).
+fn module_exes(plugin: &str) -> Vec<&'static str> {
+    let l: &[&str] = match plugin {
+        "rust-search" => &["rs.exe", "rs-launcher.exe"],
+        "rtaskmgr-win32" => &["Task manager.exe", "rs-du.exe"],
+        "topbar" => &["topbar.exe", "reshell.exe"],
+        "rust-explorer" => &["rust-explorer.exe", "rs-shell.exe"],
+        "rust-explorer-app" => &["rust-explorer.exe"],
+        _ => &[],
+    };
+    let want: Vec<String> = if l.is_empty() { vec![format!("{plugin}.exe")] } else { l.iter().map(|s| (*s).to_string()).collect() };
+    PAYLOAD.iter().map(|(n, _)| *n).filter(|n| want.iter().any(|w| w == n)).collect()
+}
+
+/// A fingerprint of what this installer carries for `plugin`.
+fn module_sha(plugin: &str) -> String {
+    let all: String = module_exes(plugin).iter().filter_map(|n| PAYLOAD.iter().find(|(m, _)| m == n)).map(|(_, b)| sha256_hex(b)).collect();
+    sha256_hex(all.as_bytes())
+}
+
+/// Does the installed copy of `plugin` differ from the one in this installer? (Not installed: no.)
+pub(crate) fn module_outdated(plugin: &str) -> bool {
+    module_exes(plugin).iter().any(|n| {
+        let Some((_, bytes)) = PAYLOAD.iter().find(|(m, _)| m == n) else { return false };
+        let sha = sha256_hex(bytes);
+        let (mut stale, _) = stale_targets(n, &sha);
+        if plugin == "rust-explorer-app" {
+            stale.retain(|t| t.starts_with(files_dir()));
+        } else if plugin == "rust-explorer" {
+            stale.retain(|t| !t.starts_with(files_dir()));
+        }
+        !stale.is_empty()
+    })
+}
+
+fn module_records() -> Vec<(String, String, String)> {
+    let text = fs::read_to_string(home().join("modules.txt")).unwrap_or_default();
+    text.lines().filter_map(|l| { let mut w = l.split_whitespace(); Some((w.next()?.to_string(), w.next()?.to_string(), w.next()?.to_string())) }).collect()
+}
+
+/// The version of the installed `plugin`: the release that last changed it (`modules.txt`), else the release of the install.
+pub(crate) fn module_version(plugin: &str) -> Option<String> {
+    module_records().into_iter().find(|r| r.0 == plugin).map(|r| r.2).or_else(installed)
+}
+
+/// Notes that the installed `plugin` is what this installer carries: its version stays while its files do not change, and becomes
+/// this release's when they do.
+pub(crate) fn record_module(plugin: &str) {
+    let sha = module_sha(plugin);
+    let mut rec = module_records();
+    let ver = rec.iter().find(|r| r.0 == plugin && r.1 == sha).map(|r| r.2.clone()).unwrap_or_else(|| current().to_string());
+    rec.retain(|r| r.0 != plugin);
+    rec.push((plugin.to_string(), sha, ver));
+    let text: String = rec.iter().map(|r| format!("{} {} {}\n", r.0, r.1, r.2)).collect();
+    let _ = fs::write(home().join("modules.txt"), text);
+}
+
+/// After an update or install: every installed plugin that now matches this installer is recorded.
+pub(crate) fn record_modules() {
+    for p in PLUGINS.iter().filter(|p| (p.installed)() && !module_outdated(p.name)) {
+        record_module(p.name);
+    }
+}
+
 /// A machine-wide named mutex held while an update runs.
 struct OneAtATime(windows_sys::Win32::Foundation::HANDLE);
 
@@ -200,6 +264,7 @@ fn from_self(work: &Path) -> Result<String, String> {
             Err(e) => errs.push(e),
         }
     }
+    record_modules();
     let msg = if done.is_empty() { String::new() } else { tf!("{own}: обновлено {}", "{own}: updated {}", ja: "{own}: {} を更新しました", pt: "{own}: atualizado {}", zh: "{own}：已更新 {}", done.join(", ")) };
     if errs.is_empty() {
         let _ = fs::write(home().join("plugins.txt"), own); // failed files are retried on the next run
