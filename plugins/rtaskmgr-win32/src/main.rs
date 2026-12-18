@@ -95,6 +95,7 @@ fn render_language(args: &[String]) {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("rtaskmgr"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // The renders, the benchmark and the self-tests come first of all: they run on made-up data, take no rights, and never read or

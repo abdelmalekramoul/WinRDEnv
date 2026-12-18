@@ -17,6 +17,7 @@ use rust_term::{keys, pty, vt};
 use winrust_ui::window::quit;
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("rs-term"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = winrust_ui::render::cli(&args, app::demo::demo, &app::demo::STATES) {

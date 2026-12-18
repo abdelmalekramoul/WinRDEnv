@@ -701,6 +701,7 @@ fn wicon(ic: HICON) -> windows::Win32::UI::WindowsAndMessaging::HICON {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("topbar"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     run();
     quit(0);

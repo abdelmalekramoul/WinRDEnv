@@ -95,10 +95,10 @@ jobs:
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'release'
           New-Item -ItemType Directory $dir | Out-Null
-          $exe = Join-Path $dir 'WinRust.exe'
+          # the only installer file of the release; its name carries the version (the updater reads the name from the manifest)
+          $name = 'WinRust_${{ steps.ver.outputs.version }}.exe'
+          $exe = Join-Path $dir $name
           Copy-Item target\release\plugin-launcher.exe $exe
-          # the same file under a name with the version, for people to download (the updater keeps using WinRust.exe)
-          Copy-Item $exe (Join-Path $dir 'WinRust_${{ steps.ver.outputs.version }}.exe')
           if ($env:SIGNING_KEY) {
             cargo build --release -p winrust-sign; if ($LASTEXITCODE) { throw 'winrust-sign build failed' }
             $keyDir = Join-Path $env:USERPROFILE '.winrust'
@@ -106,7 +106,7 @@ jobs:
             [IO.File]::WriteAllText((Join-Path $keyDir 'update-signing.key'), $env:SIGNING_KEY)
             $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
             $manifest = Join-Path $dir 'manifest.txt'
-            $lines = @('winrust-manifest 1', 'version ${{ steps.ver.outputs.version }}', "$hash WinRust.exe")
+            $lines = @('winrust-manifest 1', 'version ${{ steps.ver.outputs.version }}', "$hash $name")
             [IO.File]::WriteAllText($manifest, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
             target\release\winrust-sign.exe sign $manifest (Join-Path $dir 'manifest.sig')
             if ($LASTEXITCODE) { throw 'signing failed: is the WINRUST_SIGNING_KEY secret the whole key file?' }

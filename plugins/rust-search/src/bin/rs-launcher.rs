@@ -844,6 +844,7 @@ fn combo_parses_the_hotkey_file() {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     if std::env::args().nth(1).as_deref() == Some("--autostart") {
         let exe = std::env::current_exe().unwrap();
         let ok = std::process::Command::new("reg")

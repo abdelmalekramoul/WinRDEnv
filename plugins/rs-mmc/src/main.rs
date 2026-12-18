@@ -124,6 +124,7 @@ fn wait(h: windows_sys::Win32::Foundation::HANDLE) -> i32 {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     // SAFETY: the process's own command line, NUL-terminated and never freed.
     let line = unsafe {
         let p = windows_sys::Win32::System::Environment::GetCommandLineW();

@@ -90,6 +90,7 @@ strings! {
         "只选不取代 Windows 任何部分的工具"
     ],
     size: ["Size", "Размер", "サイズ", "Tamanho", "大小"],
+    version: ["Version", "Версия", "バージョン", "Versão", "版本"],
     ram: ["Memory at idle", "Память в простое", "待機時のメモリ", "Memória em repouso", "空闲内存"],
     key: ["Shortcut", "Клавиши", "ショートカット", "Atalho", "快捷键"],
     replaces: ["Replaces ", "Заменяет ", "置き換え対象: ", "Substitui ", "取代 "],

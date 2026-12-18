@@ -50,6 +50,7 @@ fn render_args(mut args: Vec<String>) -> Vec<String> {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("rs-diskmgmt");
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--version") {

@@ -3,6 +3,7 @@ mod saver;
 mod watchdog;
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("reshell"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     let a: Vec<String> = std::env::args().skip(1).collect();
     let code = match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {

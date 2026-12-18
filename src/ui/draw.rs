@@ -546,6 +546,9 @@ impl Installer {
         let desc_h = lines as f32 * 20.15;
         let facts: Vec<(&str, String)> = {
             let mut v = vec![(t.size, if row.size_mb > 0.0 { format!("{:.1} {}", row.size_mb, t.mb) } else { "—".to_string() }), (t.ram, row.ram.to_string())];
+            if let Some(m) = winrust_common::modules::by_id(row.id) {
+                v.insert(1, (t.version, m.code.to_string()));
+            }
             if !row.key.is_empty() {
                 v.push((t.key, row.key.replace(' ', " + ")));
             }

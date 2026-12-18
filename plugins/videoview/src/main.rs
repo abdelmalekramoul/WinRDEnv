@@ -112,6 +112,7 @@ fn render_language(args: &[String]) {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("videoview"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     let args: Vec<String> = std::env::args().skip(1).collect();
     render_language(&args);

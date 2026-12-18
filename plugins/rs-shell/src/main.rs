@@ -594,6 +594,7 @@ fn bootstrap() -> bool {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("rs-shell"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     let a: Vec<String> = std::env::args().skip(1).collect();
     let code = match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {

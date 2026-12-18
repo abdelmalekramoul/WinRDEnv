@@ -963,6 +963,7 @@ pub fn finish_confirm(keep: bool) {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("rust-settings"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--nightlight") {

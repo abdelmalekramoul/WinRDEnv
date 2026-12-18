@@ -32,6 +32,7 @@ pub(crate) fn targets(name: &str) -> Vec<PathBuf> {
     let pf = program_files();
     match name {
         "WinRust.exe" => vec![self_exe()],
+        n if n.starts_with("WinRust_v") && n.ends_with(".exe") => vec![self_exe()], // the release file carries its version in its name
         "rs.exe" | "rs-launcher.exe" => vec![prog_dir().join(name)],
         "Task manager.exe" => vec![tm_dir().join("rtaskmgr-win32.exe")],
         "rs-du.exe" => vec![tm_dir().join(name)],
@@ -120,17 +121,23 @@ fn module_records() -> Vec<(String, String, String)> {
     text.lines().filter_map(|l| { let mut w = l.split_whitespace(); Some((w.next()?.to_string(), w.next()?.to_string(), w.next()?.to_string())) }).collect()
 }
 
-/// The version of the installed `plugin`: the release that last changed it (`modules.txt`), else the release of the install.
-pub(crate) fn module_version(plugin: &str) -> Option<String> {
-    module_records().into_iter().find(|r| r.0 == plugin).map(|r| r.2).or_else(installed)
+/// The code (`S10-101`) this installer gives `plugin`.
+fn module_code(plugin: &str) -> Option<&'static str> {
+    use crate::ui::catalog::{ROWS, Source};
+    let row = ROWS.iter().find(|r| r.source == Source::Plugin(plugin))?;
+    winrust_common::modules::by_id(row.id).map(|m| m.code)
 }
 
-/// Notes that the installed `plugin` is what this installer carries: its version stays while its files do not change, and becomes
-/// this release's when they do.
+/// The code of the installed `plugin`, as it was when it was last put in or updated (`modules.txt`); None when that is not known.
+pub(crate) fn module_version(plugin: &str) -> Option<String> {
+    module_records().into_iter().find(|r| r.0 == plugin).map(|r| r.2).filter(|v| !v.starts_with('v'))
+}
+
+/// Notes that the installed `plugin` is what this installer carries, with this installer's code for it.
 pub(crate) fn record_module(plugin: &str) {
     let sha = module_sha(plugin);
     let mut rec = module_records();
-    let ver = rec.iter().find(|r| r.0 == plugin && r.1 == sha).map(|r| r.2.clone()).unwrap_or_else(|| current().to_string());
+    let ver = module_code(plugin).unwrap_or("unknown").to_string();
     rec.retain(|r| r.0 != plugin);
     rec.push((plugin.to_string(), sha, ver));
     let text: String = rec.iter().map(|r| format!("{} {} {}\n", r.0, r.1, r.2)).collect();
@@ -210,7 +217,7 @@ pub(crate) fn autoupdate() -> Result<String, String> {
     }
     drop(one); // the respawned copy below takes it
     // a new WinRust.exe was swapped in: it brings its plugins now (from_self), not at the next daily run
-    if r.as_ref().is_ok_and(|m| m.contains("WinRust.exe")) {
+    if r.as_ref().is_ok_and(|m| m.contains("WinRust")) {
         let _ = std::process::Command::new(self_exe()).arg("autoupdate").spawn();
     }
     r.and(own)

@@ -152,6 +152,7 @@ fn render_language(args: &[String]) {
 }
 
 fn main() {
+    winrust_common::modules::version_flag();
     winrust_common::crash::install("rust-explorer"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     // The renders, the benchmark and the self-tests come first of all: they run on a made-up machine (no folder of this one is read,
     // nothing is changed), and the window they make is never the desktop.
