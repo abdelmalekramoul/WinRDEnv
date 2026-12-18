@@ -124,7 +124,7 @@ fn module_records() -> Vec<(String, String, String)> {
 /// The code (`S10-101`) this installer gives `plugin`.
 fn module_code(plugin: &str) -> Option<&'static str> {
     use crate::ui::catalog::{ROWS, Source};
-    let row = ROWS.iter().find(|r| r.source == Source::Plugin(plugin))?;
+    let row = ROWS.iter().find(|r| matches!(r.source, Source::Plugin(n) if n == plugin))?;
     winrust_common::modules::by_id(row.id).map(|m| m.code)
 }
 
