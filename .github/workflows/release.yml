@@ -101,7 +101,7 @@ jobs:
         run: |
           $v = '${{ steps.ver.outputs.version }}'
           $assets = @(Get-ChildItem $env:dir | ForEach-Object FullName)
-          $args = @('release', 'create', $v) + $assets + @('--repo', '${{ github.repository }}', '--target', '${{ github.sha }}', '--title', "WinRust:RE $v")
+          $args = @('release', 'create', $v) + $assets + @('--repo', '${{ github.repository }}', '--target', '${{ github.ref_name }}', '--title', "WinRust:RE $v")
           if ($env:NOTES) { $nf = Join-Path $env:RUNNER_TEMP 'notes.md'; [IO.File]::WriteAllText($nf, $env:NOTES, (New-Object Text.UTF8Encoding $false)); $args += @('--notes-file', $nf) }
           else { $args += '--generate-notes' }
           gh @args
