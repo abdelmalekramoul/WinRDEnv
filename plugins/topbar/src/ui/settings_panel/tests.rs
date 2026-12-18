@@ -150,7 +150,7 @@ fn a_page_change_resizes_the_panel_and_keeps_its_bottom_against_the_bar() {
     let mut p = Popup::new(&mut g, Box::new(panel(Page::Main, 0)), anchor, 0, &mut grab);
     let shown = p.frame(&mut g, 0);
     let (x, y, w, h) = p.rect();
-    assert_eq!((w, h, y + h), (392, 643, 846 - 12)); // 12 above the bar, as the mockup's `bottom: var(--pb)`
+    assert_eq!((w, h, y + h), (392, 643 + 36, 846 - 12)); // the 36 px title bar is above the page // 12 above the bar, as the mockup's `bottom: var(--pb)`
     assert_eq!(x, 12);
     // a click on the Colors tile (client coordinates: the room m around the box is in the window)
     p.button(x - shown.win.0 + 100, y - shown.win.1 + 360, Button::Left);
